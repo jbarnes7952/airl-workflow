@@ -241,31 +241,38 @@ build_layout() {
   fi
 
   # ── Step 9: Launch Claude Code agents ─────────────────────────────
-  # Small delay between launches to avoid overwhelming the system
+  # Uses --append-system-prompt-file to inject role instructions and
+  # --name to label each session for /resume identification.
+  # --add-dir gives Workers access to workflow scripts from their repo.
   local AGENT_DIR="$WORKFLOW_DIR/agents"
+  local LAUNCH_DELAY=2  # seconds between launches
 
   log "Launching agents..."
 
-  send_to "$P_SUPERVISOR" "claude --agent-definition '$AGENT_DIR/supervisor.md'"
-  sleep 1
+  # Wait for shells to be ready (banners finish printing)
+  sleep 2
 
-  send_to "$P_APPROVER" "claude --agent-definition '$AGENT_DIR/approver.md'"
-  sleep 1
+  send_to "$P_SUPERVISOR" "claude --append-system-prompt-file '$AGENT_DIR/supervisor.md' --name 'supervisor:workflow:01'"
+  sleep "$LAUNCH_DELAY"
 
-  send_to "$P_CRITIC" "claude --agent-definition '$AGENT_DIR/critic.md'"
-  sleep 1
+  send_to "$P_APPROVER" "claude --append-system-prompt-file '$AGENT_DIR/approver.md' --name 'approver:workflow:01'"
+  sleep "$LAUNCH_DELAY"
 
-  send_to "$P_MERGER" "claude --agent-definition '$AGENT_DIR/merger.md'"
-  sleep 1
+  send_to "$P_CRITIC" "claude --append-system-prompt-file '$AGENT_DIR/critic.md' --name 'critic:workflow:01'"
+  sleep "$LAUNCH_DELAY"
 
-  # Launch Workers — each in its project repo with the worker agent definition
+  send_to "$P_MERGER" "claude --append-system-prompt-file '$AGENT_DIR/merger.md' --name 'merger:workflow:01'"
+  sleep "$LAUNCH_DELAY"
+
+  # Launch Workers — each in its project repo with --add-dir for workflow access
   for (( i=0; i<num_workers; i++ )); do
     local repo="${WORKER_REPOS[$i]}"
     local repo_path="$REPOS_DIR/$repo"
     local pane="${worker_panes[$i]}"
+    local worker_name="worker:${repo,,}:01"
     if [[ -d "$repo_path" ]]; then
-      send_to "$pane" "claude --agent-definition '$AGENT_DIR/worker.md'"
-      sleep 1
+      send_to "$pane" "claude --append-system-prompt-file '$AGENT_DIR/worker.md' --add-dir '$WORKFLOW_DIR' --name '$worker_name'"
+      sleep "$LAUNCH_DELAY"
     fi
   done
 
