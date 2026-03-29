@@ -18,7 +18,7 @@
 # └──────────────┴───────────────────────┴──────────────────────┘
 #
 # Usage:
-#   ./airl-agents.sh              — create new session and attach
+#   ./airl-agents.sh              — create session, init DB, launch all agents, attach
 #   ./airl-agents.sh attach       — attach to existing session
 #   ./airl-agents.sh kill         — kill session
 #   ./airl-agents.sh status       — show pane layout
@@ -234,23 +234,47 @@ build_layout() {
   tmux set-option -t "$SESSION" status-right " #[fg=colour240]%H:%M  %Y-%m-%d "
   tmux set-option -t "$SESSION" status-left-length 20
 
-  # ── Step 8: Focus supervisor ──────────────────────────────────────
+  # ── Step 8: Initialize database if needed ──────────────────────────
+  if [[ ! -f "$WORKFLOW_DIR/db/workflow.db" ]]; then
+    log "Initializing workflow database..."
+    bash "$WORKFLOW_DIR/scripts/init-db.sh"
+  fi
+
+  # ── Step 9: Launch Claude Code agents ─────────────────────────────
+  # Small delay between launches to avoid overwhelming the system
+  local AGENT_DIR="$WORKFLOW_DIR/agents"
+
+  log "Launching agents..."
+
+  send_to "$P_SUPERVISOR" "claude --agent-definition '$AGENT_DIR/supervisor.md'"
+  sleep 1
+
+  send_to "$P_APPROVER" "claude --agent-definition '$AGENT_DIR/approver.md'"
+  sleep 1
+
+  send_to "$P_CRITIC" "claude --agent-definition '$AGENT_DIR/critic.md'"
+  sleep 1
+
+  send_to "$P_MERGER" "claude --agent-definition '$AGENT_DIR/merger.md'"
+  sleep 1
+
+  # Launch Workers — each in its project repo with the worker agent definition
+  for (( i=0; i<num_workers; i++ )); do
+    local repo="${WORKER_REPOS[$i]}"
+    local repo_path="$REPOS_DIR/$repo"
+    local pane="${worker_panes[$i]}"
+    if [[ -d "$repo_path" ]]; then
+      send_to "$pane" "claude --agent-definition '$AGENT_DIR/worker.md'"
+      sleep 1
+    fi
+  done
+
+  # ── Step 10: Focus supervisor ─────────────────────────────────────
   tmux select-pane -t "$P_SUPERVISOR"
 
   log ""
   log "Layout complete. $(tmux list-panes -t "$SESSION:$WINDOW" | wc -l) panes created."
-  log ""
-  log "  Before first use:"
-  log "    bash $WORKFLOW_DIR/scripts/init-db.sh"
-  log ""
-  log "  Start each agent (in its pane):"
-  log "    SUPERVISOR:  claude --agent-definition $WORKFLOW_DIR/agents/supervisor.md"
-  log "    APPROVER:    claude --agent-definition $WORKFLOW_DIR/agents/approver.md"
-  log "    CRITIC:      claude --agent-definition $WORKFLOW_DIR/agents/critic.md"
-  log "    MERGER:      claude --agent-definition $WORKFLOW_DIR/agents/merger.md"
-  log "    WORKER:      claude --agent-definition $WORKFLOW_DIR/agents/worker.md"
-  log ""
-  log "  Or start the Supervisor first and let it dispatch work to others."
+  log "All agents launched. Supervisor pane is focused."
   log ""
 }
 
