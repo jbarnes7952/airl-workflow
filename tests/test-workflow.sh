@@ -40,7 +40,7 @@ check "Issue queued as assigned" "assigned" "$(sqlite3 "$DB" "SELECT status FROM
 check "Worker active" "active" "$(sqlite3 "$DB" "SELECT status FROM agents WHERE identity='worker:airl:01';")"
 check "AIRL priority is 10" "10" "$(sqlite3 "$DB" "SELECT priority FROM issue_queue WHERE issue_ref='issue-T01';")"
 
-bash "$SCRIPTS/submit.sh" "worker:airl:01" "issue-T01" "Test change" "All pass" > /dev/null
+bash "$SCRIPTS/submit.sh" "worker:airl:01" "issue-T01" "Test change" "All pass" minor > /dev/null
 check "Worktree submitted" "submitted" "$(sqlite3 "$DB" "SELECT status FROM worktrees WHERE issue_ref='issue-T01';")"
 check "Submission artifact exists" "1" "$(test -f "$ROOT_DIR/artifacts/submissions/SUB-2026-001.md" && echo 1 || echo 0)"
 
@@ -65,7 +65,7 @@ echo ""
 echo "--- Test 2: Fix Request Path ---"
 
 bash "$SCRIPTS/dispatch.sh" CairLI issue-T02 "Fix request test" > /dev/null
-bash "$SCRIPTS/submit.sh" "worker:cairli:01" "issue-T02" "Incomplete change" "10 pass" > /dev/null
+bash "$SCRIPTS/submit.sh" "worker:cairli:01" "issue-T02" "Incomplete change" "10 pass" patch > /dev/null
 bash "$SCRIPTS/review.sh" SUB-2026-002 blocked > /dev/null
 bash "$SCRIPTS/fix-request.sh" SUB-2026-002 "Add missing test;Update README" > /dev/null
 check "Fix request artifact exists" "1" "$(test -f "$ROOT_DIR/artifacts/fix-requests/FIX-2026-001.md" && echo 1 || echo 0)"
@@ -75,7 +75,7 @@ echo ""
 echo "--- Test 3: Escalation Path ---"
 
 bash "$SCRIPTS/dispatch.sh" airline issue-T03 "Escalation test" > /dev/null
-bash "$SCRIPTS/submit.sh" "worker:airline:01" "issue-T03" "Broken change" "Fails" > /dev/null
+bash "$SCRIPTS/submit.sh" "worker:airline:01" "issue-T03" "Broken change" "Fails" patch > /dev/null
 bash "$SCRIPTS/review.sh" SUB-2026-003 blocked > /dev/null
 bash "$SCRIPTS/escalate.sh" SUB-2026-003 critic_block Correctness re_scope > /dev/null
 check "Escalation exists" "open" "$(sqlite3 "$DB" "SELECT resolution_status FROM escalations WHERE report_id='ESC-2026-001';")"
@@ -154,6 +154,25 @@ echo "--- Test 10: g3 Staleness Check ---"
 
 bash "$SCRIPTS/check-g3-staleness.sh" > /dev/null
 check "g3 staleness check runs without error" "0" "$?"
+
+echo ""
+echo "--- Test 11: Semver Versioning ---"
+
+check "AIRL initial version" "0.1.0" "$(sqlite3 "$DB" "SELECT major || '.' || minor || '.' || patch FROM project_versions WHERE project='AIRL';")"
+
+# The happy path merge (Test 1) should have bumped AIRL to 0.2.0 (minor)
+# But we simulated the merge with raw SQL, so let's do a proper bump
+bash "$SCRIPTS/version-bump.sh" AIRL minor APPROVE-2026-001 issue-T01 > /dev/null
+check "AIRL bumped to 0.2.0" "0.2.0" "$(sqlite3 "$DB" "SELECT major || '.' || minor || '.' || patch FROM project_versions WHERE project='AIRL';")"
+
+bash "$SCRIPTS/version-bump.sh" AIRL patch APPROVE-2026-001 issue-T01 > /dev/null
+check "AIRL bumped to 0.2.1" "0.2.1" "$(sqlite3 "$DB" "SELECT major || '.' || minor || '.' || patch FROM project_versions WHERE project='AIRL';")"
+
+bash "$SCRIPTS/version-bump.sh" AIRL major APPROVE-2026-001 issue-T01 > /dev/null
+check "AIRL bumped to 1.0.0" "1.0.0" "$(sqlite3 "$DB" "SELECT major || '.' || minor || '.' || patch FROM project_versions WHERE project='AIRL';")"
+
+HISTORY_COUNT=$(sqlite3 "$DB" "SELECT COUNT(*) FROM version_history WHERE project='AIRL';")
+check "Version history has 3 entries" "3" "$HISTORY_COUNT"
 
 echo ""
 echo "================================"

@@ -41,6 +41,7 @@ PROJECT=$(grep '| project' "$ARTIFACT_PATH" | head -1 | awk -F'|' '{print $3}' |
 REPO=$(grep '| repo' "$ARTIFACT_PATH" | awk -F'|' '{print $3}' | xargs)
 WORKTREE=$(grep '| worktree' "$ARTIFACT_PATH" | awk -F'|' '{print $3}' | xargs)
 G3_DISPLAY=$(grep '| g3_verified' "$ARTIFACT_PATH" | awk -F'|' '{print $3}' | xargs)
+BUMP_TYPE=$(grep '| bump_type' "$ARTIFACT_PATH" | awk -F'|' '{print $3}' | xargs)
 
 # Extract summary and test results from artifact
 SUMMARY=$(sed -n '/^## Summary$/,/^## /{/^## Summary$/d;/^## /d;p}' "$ARTIFACT_PATH" | sed '/^$/d')
@@ -87,6 +88,7 @@ cat > "$APPROVAL_PATH" << EOF
 | issue_ref | $ISSUE_REF |
 | worktree | $WORKTREE |
 | g3_verified | $G3_DISPLAY |
+| bump_type | $BUMP_TYPE |
 | critic_status | $CRITIC_STATUS |
 | approver_notes | ${APPROVER_NOTES:-None} |
 | approved_at | $(date -Iseconds) |

@@ -86,6 +86,24 @@ case "$COMMAND" in
             "SELECT id, actor, action, target, detail, logged_at FROM audit_log ORDER BY id DESC LIMIT $LIMIT;"
         ;;
 
+    versions)
+        echo "=== Project Versions ==="
+        sqlite3 -header -column "$DB" \
+            "SELECT project, major || '.' || minor || '.' || patch AS version, updated_by, updated_at FROM project_versions ORDER BY project;"
+        ;;
+
+    version-history)
+        PROJECT="${1:-}"
+        echo "=== Version History ==="
+        if [[ -n "$PROJECT" ]]; then
+            sqlite3 -header -column "$DB" \
+                "SELECT project, from_version, to_version, bump_type, approval_spec, issue_ref, bumped_at FROM version_history WHERE project='$PROJECT' ORDER BY id DESC LIMIT 20;"
+        else
+            sqlite3 -header -column "$DB" \
+                "SELECT project, from_version, to_version, bump_type, approval_spec, issue_ref, bumped_at FROM version_history ORDER BY id DESC LIMIT 20;"
+        fi
+        ;;
+
     compiler-checks)
         echo "=== Compiler Checks ==="
         sqlite3 -header -column "$DB" \
@@ -115,6 +133,8 @@ case "$COMMAND" in
         echo "  escalations             List open escalations"
         echo "  agents                  List all registered agents"
         echo "  audit [limit]           Show recent audit log entries (default 30)"
+        echo "  versions                Show current project versions"
+        echo "  version-history [proj]  Show version bump history"
         echo "  compiler-checks         List recent g3 compliance checks"
         echo "  stats                   Show workflow statistics"
         echo "  help                    Show this help"

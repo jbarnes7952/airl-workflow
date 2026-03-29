@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Worker submits completed work to the Approver for review
-# Usage: submit.sh <worker-id> <issue-ref> <summary> <test-results> [g3-verified]
+# Usage: submit.sh <worker-id> <issue-ref> <summary> <test-results> <bump-type> [g3-verified]
 #
 # Records the submission and routes it to the Approver + Critic review gate.
 # The Approver then decides: approve → Merger, fix request → Worker, or escalate → Supervisor.
@@ -10,12 +10,13 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(dirname "$SCRIPT_DIR")"
 DB="$ROOT_DIR/db/workflow.db"
 
-if [[ $# -lt 4 ]]; then
-    echo "Usage: submit.sh <worker-id> <issue-ref> <summary> <test-results> [g3-verified]"
+if [[ $# -lt 5 ]]; then
+    echo "Usage: submit.sh <worker-id> <issue-ref> <summary> <test-results> <bump-type> [g3-verified]"
     echo "  worker-id:    Worker identity (e.g., worker:cairli:01)"
     echo "  issue-ref:    Issue identifier (e.g., issue-42)"
     echo "  summary:      One-paragraph description of the change"
     echo "  test-results: Summary of test runs and coverage"
+    echo "  bump-type:    patch | minor | major (semver bump on acceptance)"
     echo "  g3-verified:  1 if g3 compiler was used, 0 if not, omit for AIRL"
     exit 1
 fi
@@ -24,7 +25,14 @@ WORKER_ID="$1"
 ISSUE_REF="$2"
 SUMMARY="$3"
 TEST_RESULTS="$4"
-G3_VERIFIED="${5:-}"
+BUMP_TYPE="$5"
+G3_VERIFIED="${6:-}"
+
+# Validate bump type
+case "$BUMP_TYPE" in
+    patch|minor|major) ;;
+    *) echo "Error: Invalid bump-type '$BUMP_TYPE'. Must be: patch, minor, or major"; exit 1 ;;
+esac
 
 # Validate Worker exists and is active
 WORKER_STATUS=$(sqlite3 "$DB" "SELECT status FROM agents WHERE identity='$WORKER_ID';")
@@ -85,6 +93,7 @@ cat > "$ARTIFACT_PATH" << EOF
 | issue_ref | $ISSUE_REF |
 | worktree | $WORKTREE |
 | g3_verified | $G3_DISPLAY |
+| bump_type | $BUMP_TYPE |
 | submitted_at | $(date -Iseconds) |
 
 ## Summary

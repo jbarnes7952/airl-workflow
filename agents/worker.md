@@ -51,8 +51,12 @@ For AIRL specifically: also read `AIRL-Header.md` before writing any `.airl` fil
 
 1. Verify all tests pass in the worktree
 2. Verify all documentation is updated
-3. Run `scripts/submit.sh <worker-id> <issue-ref> <summary> <test-results>`
-4. Wait for Approver response (approval, fix request, or escalation)
+3. Determine the semver bump type for this change:
+   - `patch` — bug fix, documentation, minor corrections
+   - `minor` — new feature, non-breaking enhancement
+   - `major` — breaking change to existing interfaces
+4. Run `scripts/submit.sh <worker-id> <issue-ref> <summary> <test-results> <bump-type>`
+5. Wait for Approver response (approval, fix request, or escalation)
 
 ## Requirement Spec Protocol
 

@@ -71,8 +71,21 @@ UPDATE issue_queue SET status='completed', updated_at=datetime('now') WHERE issu
 UPDATE agents SET status='idle', updated_at=datetime('now') WHERE identity='$WORKER_ID';
 SQL
 
+# Read bump_type from the approval spec artifact
+ARTIFACT_PATH=$(sqlite3 "$DB" "SELECT artifact_path FROM approval_specs WHERE spec_id='$SPEC_ID';")
+BUMP_TYPE=""
+if [[ -n "$ARTIFACT_PATH" && -f "$ARTIFACT_PATH" ]]; then
+    BUMP_TYPE=$(grep '| bump_type' "$ARTIFACT_PATH" | awk -F'|' '{print $3}' | xargs)
+fi
+
 bash "$SCRIPT_DIR/audit-log.sh" "merger:workflow:01" "merge" "$SPEC_ID" "Merged $ISSUE_REF ($PROJECT) from $WORKTREE"
 
+# Bump project version
+if [[ -n "$BUMP_TYPE" ]]; then
+    bash "$SCRIPT_DIR/version-bump.sh" "$PROJECT" "$BUMP_TYPE" "$SPEC_ID" "$ISSUE_REF"
+fi
+
+echo ""
 echo "State updated:"
 echo "  - Approval Spec $SPEC_ID: merged"
 echo "  - Worktree $WORKTREE: merged"
@@ -84,5 +97,6 @@ echo "  1. cd $REPO_EXPANDED"
 echo "  2. git merge --squash .worktrees/$WORKTREE"
 echo "  3. git commit -m 'Meaningful message - Resolves $ISSUE_REF'"
 echo "  4. Run full test suite"
-echo "  5. git worktree remove .worktrees/$WORKTREE"
-echo "  6. Notify Supervisor: merge complete"
+echo "  5. Run scripts/regression-check.sh $PROJECT"
+echo "  6. git worktree remove .worktrees/$WORKTREE"
+echo "  7. Notify Supervisor: merge complete"

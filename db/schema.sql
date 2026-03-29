@@ -121,9 +121,35 @@ CREATE TABLE IF NOT EXISTS audit_log (
     logged_at   TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- Project version tracking (semver)
+CREATE TABLE IF NOT EXISTS project_versions (
+    project     TEXT PRIMARY KEY,
+    major       INTEGER NOT NULL DEFAULT 0,
+    minor       INTEGER NOT NULL DEFAULT 1,
+    patch       INTEGER NOT NULL DEFAULT 0,
+    updated_by  TEXT,                -- approval spec that triggered the bump
+    updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Version history log
+CREATE TABLE IF NOT EXISTS version_history (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    project     TEXT NOT NULL,
+    from_version TEXT NOT NULL,       -- e.g. '0.1.0'
+    to_version  TEXT NOT NULL,        -- e.g. '0.2.0'
+    bump_type   TEXT NOT NULL CHECK (bump_type IN ('patch','minor','major')),
+    approval_spec TEXT NOT NULL,
+    issue_ref   TEXT NOT NULL,
+    bumped_at   TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 -- Seed the non-project agents
 INSERT OR IGNORE INTO agents (identity, role, project) VALUES
     ('supervisor:workflow:01', 'supervisor', NULL),
     ('approver:workflow:01', 'approver', NULL),
     ('critic:workflow:01', 'critic', NULL),
     ('merger:workflow:01', 'merger', NULL);
+
+-- Seed initial project versions
+INSERT OR IGNORE INTO project_versions (project) VALUES
+    ('AIRL'), ('CairLI'), ('airline'), ('AIRL_castle'), ('airl_kafka_cli');
