@@ -71,6 +71,8 @@ UPDATE issue_queue SET status='completed', updated_at=datetime('now') WHERE issu
 UPDATE agents SET status='idle', updated_at=datetime('now') WHERE identity='$WORKER_ID';
 SQL
 
+bash "$SCRIPT_DIR/audit-log.sh" "merger:workflow:01" "merge" "$SPEC_ID" "Merged $ISSUE_REF ($PROJECT) from $WORKTREE"
+
 echo "State updated:"
 echo "  - Approval Spec $SPEC_ID: merged"
 echo "  - Worktree $WORKTREE: merged"

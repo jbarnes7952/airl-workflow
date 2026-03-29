@@ -79,6 +79,8 @@ esac
 WORKTREE_NAME="$WORKER_ID/$ISSUE_REF"
 sqlite3 "$DB" "INSERT INTO worktrees (name, repo, issue_ref, worker_id) VALUES ('$WORKTREE_NAME', '$REPO_PATH', '$ISSUE_REF', '$WORKER_ID');"
 
+bash "$SCRIPT_DIR/audit-log.sh" "supervisor:workflow:01" "dispatch" "$ISSUE_REF" "Dispatched to $WORKER_ID ($PROJECT, priority $PRIORITY)"
+
 echo "=== Dispatch Summary ==="
 echo "Issue:    $ISSUE_REF — $TITLE"
 echo "Project:  $PROJECT"

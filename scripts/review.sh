@@ -74,6 +74,8 @@ else
 fi)
 EOF
 
+bash "$SCRIPT_DIR/audit-log.sh" "critic:workflow:01" "review" "$SUBMISSION_ID" "Critic status: $CRITIC_STATUS"
+
 # Update submission artifact with review status
 sed -i "s/- \[ \] Critic review complete/- [x] Critic review complete ($CRITIC_STATUS)/" "$ARTIFACT_PATH"
 

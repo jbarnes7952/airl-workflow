@@ -78,6 +78,8 @@ EOF
 # Update submission artifact
 sed -i "s/- \[ \] Decision: _(pending)_/- [x] Decision: FIX REQUEST ($REQUEST_ID)/" "$ARTIFACT_PATH"
 
+bash "$SCRIPT_DIR/audit-log.sh" "approver:workflow:01" "fix-request" "$REQUEST_ID" "Fix request for $WORKER_ID on $ISSUE_REF"
+
 # Reset worktree status back to active so Worker can continue
 sqlite3 "$DB" "UPDATE worktrees SET status='active', updated_at=datetime('now') WHERE name='$WORKTREE';"
 

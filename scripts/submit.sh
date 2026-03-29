@@ -102,6 +102,8 @@ $TEST_RESULTS
 - [ ] Decision: _(pending)_
 EOF
 
+bash "$SCRIPT_DIR/audit-log.sh" "$WORKER_ID" "submit" "$ISSUE_REF" "Submitted as $SUBMISSION_ID"
+
 echo "=== Submission Recorded ==="
 echo "Submission: $SUBMISSION_ID"
 echo "Worker:     $WORKER_ID"

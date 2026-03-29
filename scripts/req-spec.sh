@@ -110,6 +110,8 @@ $PROPOSED_CHANGE
 $TESTING
 EOF
 
+bash "$SCRIPT_DIR/audit-log.sh" "$WORKER_ID" "req-spec" "$SPEC_ID" "Req spec: $SOURCE_REPO → $TARGET_PATH ($PRIORITY)${BLOCK_FLAG:+, Worker blocked}"
+
 echo "=== Requirement Spec Created ==="
 echo "Spec ID:     $SPEC_ID"
 echo "Worker:      $WORKER_ID"

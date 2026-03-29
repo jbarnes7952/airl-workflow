@@ -123,6 +123,39 @@ else
 fi
 
 echo ""
+echo "--- Test 7: Audit Log ---"
+
+AUDIT_COUNT=$(sqlite3 "$DB" "SELECT COUNT(*) FROM audit_log;")
+check "Audit log has entries" "1" "$(( AUDIT_COUNT > 0 ? 1 : 0 ))"
+check "Dispatch logged" "1" "$(sqlite3 "$DB" "SELECT COUNT(*) FROM audit_log WHERE action='dispatch' AND target='issue-T01';")"
+check "Submit logged" "1" "$(sqlite3 "$DB" "SELECT COUNT(*) FROM audit_log WHERE action='submit' AND target='issue-T01';")"
+check "Approve logged" "1" "$(sqlite3 "$DB" "SELECT COUNT(*) FROM audit_log WHERE action='approve';" | head -1)"
+
+echo ""
+echo "--- Test 8: Revert ---"
+
+# Simulate a merged spec, then revert
+sqlite3 "$DB" "UPDATE approval_specs SET merge_status='merged' WHERE spec_id='APPROVE-2026-001';"
+bash "$SCRIPTS/revert.sh" APPROVE-2026-001 "post-merge test failure" > /dev/null
+check "Approval spec marked failed" "failed" "$(sqlite3 "$DB" "SELECT merge_status FROM approval_specs WHERE spec_id='APPROVE-2026-001';")"
+check "Issue re-opened" "assigned" "$(sqlite3 "$DB" "SELECT status FROM issue_queue WHERE issue_ref='issue-T01';")"
+check "Revert escalation created" "1" "$(sqlite3 "$DB" "SELECT COUNT(*) FROM escalations WHERE reason='extensive_rework';")"
+
+echo ""
+echo "--- Test 9: Stale Detection ---"
+
+# Backdate a Worker to simulate staleness
+sqlite3 "$DB" "UPDATE agents SET updated_at=datetime('now','-48 hours') WHERE identity='worker:cairli:01';"
+bash "$SCRIPTS/check-stale.sh" --hours 24 --reclaim > /dev/null
+check "Stale Worker reclaimed to idle" "idle" "$(sqlite3 "$DB" "SELECT status FROM agents WHERE identity='worker:cairli:01';")"
+
+echo ""
+echo "--- Test 10: g3 Staleness Check ---"
+
+bash "$SCRIPTS/check-g3-staleness.sh" > /dev/null
+check "g3 staleness check runs without error" "0" "$?"
+
+echo ""
 echo "================================"
 echo "Results: $PASS passed, $FAIL failed"
 echo "================================"

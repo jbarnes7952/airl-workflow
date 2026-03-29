@@ -111,6 +111,16 @@ CREATE TABLE IF NOT EXISTS compiler_checks (
     checked_at  TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- Audit log — records all state transitions for traceability
+CREATE TABLE IF NOT EXISTS audit_log (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    actor       TEXT NOT NULL,       -- agent identity or 'system'
+    action      TEXT NOT NULL,       -- dispatch, submit, review, approve, merge, escalate, revert, etc.
+    target      TEXT NOT NULL,       -- issue_ref, spec_id, worktree name, etc.
+    detail      TEXT,                -- human-readable description
+    logged_at   TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 -- Seed the non-project agents
 INSERT OR IGNORE INTO agents (identity, role, project) VALUES
     ('supervisor:workflow:01', 'supervisor', NULL),

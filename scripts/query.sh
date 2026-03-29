@@ -79,6 +79,13 @@ case "$COMMAND" in
             "SELECT identity, role, project, status, updated_at FROM agents ORDER BY role, project;"
         ;;
 
+    audit)
+        LIMIT="${1:-30}"
+        echo "=== Audit Log (last $LIMIT entries) ==="
+        sqlite3 -header -column "$DB" \
+            "SELECT id, actor, action, target, detail, logged_at FROM audit_log ORDER BY id DESC LIMIT $LIMIT;"
+        ;;
+
     compiler-checks)
         echo "=== Compiler Checks ==="
         sqlite3 -header -column "$DB" \
@@ -107,6 +114,7 @@ case "$COMMAND" in
         echo "  approvals [status]      List Approval Specs (optionally filter by merge_status)"
         echo "  escalations             List open escalations"
         echo "  agents                  List all registered agents"
+        echo "  audit [limit]           Show recent audit log entries (default 30)"
         echo "  compiler-checks         List recent g3 compliance checks"
         echo "  stats                   Show workflow statistics"
         echo "  help                    Show this help"

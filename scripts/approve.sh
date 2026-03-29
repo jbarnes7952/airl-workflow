@@ -114,6 +114,8 @@ sqlite3 "$DB" "UPDATE approval_specs SET artifact_path='$APPROVAL_PATH' WHERE sp
 sed -i "s/- \[ \] Approver checklist complete/- [x] Approver checklist complete/" "$ARTIFACT_PATH"
 sed -i "s/- \[ \] Decision: _(pending)_/- [x] Decision: APPROVED ($SPEC_ID)/" "$ARTIFACT_PATH"
 
+bash "$SCRIPT_DIR/audit-log.sh" "approver:workflow:01" "approve" "$SPEC_ID" "Approved $ISSUE_REF ($CRITIC_STATUS)"
+
 echo "=== Approval Spec Issued ==="
 echo "Spec ID:       $SPEC_ID"
 echo "Submission:    $SUBMISSION_ID"

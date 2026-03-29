@@ -116,6 +116,8 @@ $CRITIC_OUTPUT
 esac)
 EOF
 
+bash "$SCRIPT_DIR/audit-log.sh" "approver:workflow:01" "escalate" "$REPORT_ID" "Escalated $ISSUE_REF: $REASON ${CRITIC_CATEGORY:+($CRITIC_CATEGORY)}"
+
 # Update submission artifact
 sed -i "s/- \[ \] Decision: _(pending)_/- [x] Decision: ESCALATED ($REPORT_ID)/" "$ARTIFACT_PATH"
 

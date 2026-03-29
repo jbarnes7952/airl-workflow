@@ -43,6 +43,8 @@ for WORKER in $BLOCKED_WORKERS; do
     fi
 done
 
+bash "$SCRIPT_DIR/audit-log.sh" "supervisor:workflow:01" "unblock" "$SPEC_ID" "Resolved; unblocked:${UNBLOCKED:- (none fully unblocked)}"
+
 echo "=== Unblock: $SPEC_ID ==="
 echo "Spec:     $SPEC_ID → completed"
 
