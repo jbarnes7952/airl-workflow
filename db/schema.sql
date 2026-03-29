@@ -152,4 +152,4 @@ INSERT OR IGNORE INTO agents (identity, role, project) VALUES
 
 -- Seed initial project versions
 INSERT OR IGNORE INTO project_versions (project) VALUES
-    ('AIRL'), ('CairLI'), ('airline'), ('AIRL_castle'), ('airl_kafka_cli');
+    ('AIRL'), ('CairLI'), ('airline'), ('AIRL_castle'), ('airl_kafka_cli'), ('AirTraffic');

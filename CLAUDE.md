@@ -16,6 +16,7 @@ Multi-agent workflow orchestration for the AIRL project ecosystem. Five Claude C
 | `repos/airline` | AIRL | Async framework |
 | `repos/AIRL_castle` | AIRL | Kafka SDK |
 | `repos/airl_kafka_cli` | AIRL | Kafka CLI client |
+| `repos/AirTraffic` | AIRL | MCP server framework |
 
 ## Quick Reference
 

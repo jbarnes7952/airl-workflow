@@ -33,7 +33,7 @@ else
 fi
 
 # Validate project
-VALID_PROJECTS="AIRL CairLI airline AIRL_castle airl_kafka_cli"
+VALID_PROJECTS="AIRL CairLI airline AIRL_castle airl_kafka_cli AirTraffic"
 if ! echo "$VALID_PROJECTS" | grep -qw "$PROJECT"; then
     echo "Error: Unknown project '$PROJECT'. Valid: $VALID_PROJECTS"
     exit 1
@@ -73,6 +73,7 @@ case "$PROJECT" in
     airline)         REPO_PATH="~/repos/airline" ;;
     AIRL_castle)     REPO_PATH="~/repos/AIRL_castle" ;;
     airl_kafka_cli)  REPO_PATH="~/repos/airl_kafka_cli" ;;
+    AirTraffic)      REPO_PATH="~/repos/AirTraffic" ;;
 esac
 
 # Create worktree record

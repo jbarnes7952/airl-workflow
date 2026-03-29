@@ -31,11 +31,12 @@ FIX_ONLY="${2:-}"
 
 # Define dependency graph: project → direct dependents
 declare -A DEPENDENTS
-DEPENDENTS[AIRL]="CairLI airline AIRL_castle airl_kafka_cli"
+DEPENDENTS[AIRL]="CairLI airline AIRL_castle airl_kafka_cli AirTraffic"
 DEPENDENTS[CairLI]="airl_kafka_cli"
 DEPENDENTS[AIRL_castle]="airl_kafka_cli"
 DEPENDENTS[airline]=""
 DEPENDENTS[airl_kafka_cli]=""
+DEPENDENTS[AirTraffic]=""
 
 # Resolve dependents
 DIRECT="${DEPENDENTS[$MERGED]:-}"
@@ -128,6 +129,14 @@ run_tests() {
                 (cd "$repo" && bash run-tests.sh) > /tmp/regression-$project.log 2>&1
             elif [[ -f "$repo/test.sh" ]]; then
                 (cd "$repo" && bash test.sh) > /tmp/regression-$project.log 2>&1
+            else
+                echo "  SKIP: No test runner found"
+                return 2
+            fi
+            ;;
+        AirTraffic)
+            if [[ -f "$repo/tests/test.sh" ]]; then
+                (cd "$repo" && bash tests/test.sh) > /tmp/regression-$project.log 2>&1
             else
                 echo "  SKIP: No test runner found"
                 return 2
