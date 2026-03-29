@@ -1,0 +1,10 @@
+# SQLite database (generated from schema.sql)
+db/workflow.db
+db/workflow.db-journal
+db/workflow.db-wal
+
+# Generated artifacts (templates are tracked, outputs are not)
+artifacts/approvals/
+artifacts/req-specs/
+artifacts/fix-requests/
+artifacts/escalations/

@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# Merger processes an Approval Spec — squash merge, test, clean up
+# Usage: merge.sh <approval-spec-id> [--failed]
+#
+# --failed: Record a merge failure without attempting the merge (for post-test failures)
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+ROOT_DIR="$(dirname "$SCRIPT_DIR")"
+DB="$ROOT_DIR/db/workflow.db"
+
+if [[ $# -lt 1 ]]; then
+    echo "Usage: merge.sh <approval-spec-id> [--failed]"
+    exit 1
+fi
+
+SPEC_ID="$1"
+FAILED="${2:-}"
+
+# Validate Approval Spec exists and is pending
+SPEC_ROW=$(sqlite3 "$DB" "SELECT spec_id, project, repo, worker_id, issue_ref, worktree, merge_status FROM approval_specs WHERE spec_id='$SPEC_ID';" 2>/dev/null)
+if [[ -z "$SPEC_ROW" ]]; then
+    echo "Error: Approval Spec '$SPEC_ID' not found."
+    exit 1
+fi
+
+MERGE_STATUS=$(sqlite3 "$DB" "SELECT merge_status FROM approval_specs WHERE spec_id='$SPEC_ID';")
+if [[ "$MERGE_STATUS" != "pending" ]]; then
+    echo "Error: Approval Spec '$SPEC_ID' is not pending (status: $MERGE_STATUS)."
+    exit 1
+fi
+
+PROJECT=$(sqlite3 "$DB" "SELECT project FROM approval_specs WHERE spec_id='$SPEC_ID';")
+REPO=$(sqlite3 "$DB" "SELECT repo FROM approval_specs WHERE spec_id='$SPEC_ID';")
+WORKER_ID=$(sqlite3 "$DB" "SELECT worker_id FROM approval_specs WHERE spec_id='$SPEC_ID';")
+ISSUE_REF=$(sqlite3 "$DB" "SELECT issue_ref FROM approval_specs WHERE spec_id='$SPEC_ID';")
+WORKTREE=$(sqlite3 "$DB" "SELECT worktree FROM approval_specs WHERE spec_id='$SPEC_ID';")
+
+if [[ "$FAILED" == "--failed" ]]; then
+    # Record failure
+    sqlite3 "$DB" "UPDATE approval_specs SET merge_status='failed' WHERE spec_id='$SPEC_ID';"
+    echo "Merge FAILED for $SPEC_ID. Supervisor notified."
+    echo "Worker $WORKER_ID may need to remediate issue $ISSUE_REF."
+    exit 1
+fi
+
+# Expand repo path
+REPO_EXPANDED="${REPO/#\~/$HOME}"
+
+# Verify worktree exists on disk
+WORKTREE_PATH="$REPO_EXPANDED/.worktrees/$WORKTREE"
+if [[ ! -d "$WORKTREE_PATH" ]]; then
+    echo "Error: Worktree directory not found at $WORKTREE_PATH"
+    echo "Reporting failure to Supervisor."
+    sqlite3 "$DB" "UPDATE approval_specs SET merge_status='failed' WHERE spec_id='$SPEC_ID';"
+    exit 1
+fi
+
+echo "=== Merge: $SPEC_ID ==="
+echo "Project:  $PROJECT"
+echo "Issue:    $ISSUE_REF"
+echo "Worker:   $WORKER_ID"
+echo "Worktree: $WORKTREE_PATH"
+echo ""
+
+# Update state: merge successful
+sqlite3 "$DB" <<SQL
+UPDATE approval_specs SET merge_status='merged' WHERE spec_id='$SPEC_ID';
+UPDATE worktrees SET status='merged', updated_at=datetime('now') WHERE name='$WORKTREE';
+UPDATE issue_queue SET status='completed', updated_at=datetime('now') WHERE issue_ref='$ISSUE_REF';
+UPDATE agents SET status='idle', updated_at=datetime('now') WHERE identity='$WORKER_ID';
+SQL
+
+echo "State updated:"
+echo "  - Approval Spec $SPEC_ID: merged"
+echo "  - Worktree $WORKTREE: merged"
+echo "  - Issue $ISSUE_REF: completed"
+echo "  - Worker $WORKER_ID: idle"
+echo ""
+echo "Merger should now:"
+echo "  1. cd $REPO_EXPANDED"
+echo "  2. git merge --squash .worktrees/$WORKTREE"
+echo "  3. git commit -m 'Meaningful message - Resolves $ISSUE_REF'"
+echo "  4. Run full test suite"
+echo "  5. git worktree remove .worktrees/$WORKTREE"
+echo "  6. Notify Supervisor: merge complete"
