@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Worker submits completed work
+# Worker submits completed work to the Approver for review
 # Usage: submit.sh <worker-id> <issue-ref> <summary> <test-results> [g3-verified]
 #
-# Slice 1: submits directly to Merger (no Approver gate yet)
-# Slice 2 will route through Approver + Critic
+# Records the submission and routes it to the Approver + Critic review gate.
+# The Approver then decides: approve → Merger, fix request → Worker, or escalate → Supervisor.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -52,40 +52,40 @@ WORKTREE=$(sqlite3 "$DB" "SELECT name FROM worktrees WHERE issue_ref='$ISSUE_REF
 # Mark worktree as submitted
 sqlite3 "$DB" "UPDATE worktrees SET status='submitted', updated_at=datetime('now') WHERE name='$WORKTREE';"
 
-# Generate Approval Spec ID
+# Generate submission ID for tracking through the review pipeline
 YEAR=$(date +%Y)
-NEXT_ID=$(sqlite3 "$DB" "SELECT COALESCE(MAX(CAST(SUBSTR(spec_id, 13) AS INTEGER)), 0) + 1 FROM approval_specs WHERE spec_id LIKE 'APPROVE-$YEAR-%';")
-SPEC_ID=$(printf "APPROVE-%s-%03d" "$YEAR" "$NEXT_ID")
+SUB_DIR="$ROOT_DIR/artifacts/submissions"
+mkdir -p "$SUB_DIR"
+EXISTING=$(find "$SUB_DIR" -maxdepth 1 -name "SUB-${YEAR}-*.md" 2>/dev/null | wc -l)
+NEXT_ID=$((EXISTING + 1))
+SUBMISSION_ID=$(printf "SUB-%s-%03d" "$YEAR" "$NEXT_ID")
 
 # Handle g3_verified
 if [[ -z "$G3_VERIFIED" ]]; then
-    G3_CLAUSE="NULL"
+    G3_DISPLAY="N/A (repos/AIRL)"
 else
-    G3_CLAUSE="$G3_VERIFIED"
+    G3_DISPLAY="$G3_VERIFIED"
 fi
 
-# Create Approval Spec (Slice 1: skip Critic, auto-approve)
-sqlite3 "$DB" "INSERT INTO approval_specs (spec_id, project, repo, worker_id, issue_ref, worktree, summary, test_results, g3_verified, critic_status, merge_status) VALUES ('$SPEC_ID', '$PROJECT', '$REPO', '$WORKER_ID', '$ISSUE_REF', '$WORKTREE', '$SUMMARY', '$TEST_RESULTS', $G3_CLAUSE, 'approved', 'pending');"
-
-# Write artifact
-ARTIFACT_DIR="$ROOT_DIR/artifacts/approvals"
+# Write submission artifact for the Approver to review
+ARTIFACT_DIR="$ROOT_DIR/artifacts/submissions"
 mkdir -p "$ARTIFACT_DIR"
-ARTIFACT_PATH="$ARTIFACT_DIR/$SPEC_ID.md"
+ARTIFACT_PATH="$ARTIFACT_DIR/$SUBMISSION_ID.md"
 
 cat > "$ARTIFACT_PATH" << EOF
-# Approval Spec: $SPEC_ID
+# Submission: $SUBMISSION_ID
 
 | Field | Value |
 |-------|-------|
-| spec_id | $SPEC_ID |
+| submission_id | $SUBMISSION_ID |
+| submission_type | code_change |
 | project | $PROJECT |
 | repo | $REPO |
 | worker_id | $WORKER_ID |
 | issue_ref | $ISSUE_REF |
 | worktree | $WORKTREE |
-| g3_verified | ${G3_VERIFIED:-N/A} |
-| critic_status | approved |
-| approved_at | $(date -Iseconds) |
+| g3_verified | $G3_DISPLAY |
+| submitted_at | $(date -Iseconds) |
 
 ## Summary
 
@@ -94,16 +94,23 @@ $SUMMARY
 ## Test Results
 
 $TEST_RESULTS
+
+## Review Status
+
+- [ ] Critic review complete
+- [ ] Approver checklist complete
+- [ ] Decision: _(pending)_
 EOF
 
-sqlite3 "$DB" "UPDATE approval_specs SET artifact_path='$ARTIFACT_PATH' WHERE spec_id='$SPEC_ID';"
-
-echo "=== Submission Summary ==="
-echo "Worker:        $WORKER_ID"
-echo "Issue:         $ISSUE_REF"
-echo "Project:       $PROJECT"
-echo "Worktree:      $WORKTREE"
-echo "Approval Spec: $SPEC_ID"
-echo "Artifact:      $ARTIFACT_PATH"
+echo "=== Submission Recorded ==="
+echo "Submission: $SUBMISSION_ID"
+echo "Worker:     $WORKER_ID"
+echo "Issue:      $ISSUE_REF"
+echo "Project:    $PROJECT"
+echo "Worktree:   $WORKTREE"
+echo "Artifact:   $ARTIFACT_PATH"
 echo ""
-echo "Merger can now process: bash scripts/merge.sh $SPEC_ID"
+echo "Routed to Approver for review."
+echo "Next steps:"
+echo "  1. Approver invokes Critic: bash scripts/review.sh $SUBMISSION_ID"
+echo "  2. Approver decides: approve.sh / fix-request.sh / escalate.sh"
