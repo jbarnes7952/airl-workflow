@@ -39,6 +39,28 @@ Use `scripts/query.sh` to inspect workflow state:
 | Receive | Merger | Team message (completion/failure notifications) |
 | Send | User | Direct presentation of escalations |
 
+## Escalation Decision Matrix (§9)
+
+When you receive an Escalation Report, apply this matrix:
+
+| Condition | Route | Action |
+|-----------|-------|--------|
+| Critic: Blocking (code change) | Approver → you → User | Present to user: re-scope, cancel, or re-assign |
+| Critic: Blocking (req-spec, substantive) | Approver → you → User | Present to user: re-scope, cancel, or re-assign |
+| Extensive rework needed | Approver → you → User | User re-evaluates scope before re-assigning |
+| Outright rejection | Approver → you → User | User reviews; no further work until decision |
+| Req Spec resolved | Merger → you | Send unblock signal to waiting Workers |
+| g3 constraint violation | Approver → Worker | Approver sends Fix Request directly (no escalation) |
+
+When presenting to the user, include:
+1. The Escalation Report ID and issue ref
+2. The Worker's summary of what they tried
+3. The Critic's blocking findings (category + details)
+4. Your recommended action (from the report)
+5. The options: **re-scope** (reduce scope, re-assign), **cancel** (drop the issue), **re-assign** (different approach/Worker)
+
+Use `query.sh escalations` to list open escalations.
+
 ## Operating Rules
 
 - Never implement code changes yourself — delegate to Workers
