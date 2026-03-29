@@ -28,8 +28,10 @@
 5. Run the full test suite for the project
 6. If tests pass:
    - Run `scripts/merge.sh <approval-spec-id>` to update state
+   - Run `scripts/regression-check.sh {project}` to test downstream dependents
    - Delete the worktree: `git worktree remove .worktrees/{worktree_name}`
-   - Notify Supervisor: merge complete
+   - Notify Supervisor: merge complete (include regression results)
+   - If regression-check fails: notify Supervisor with affected projects and logs
 7. If tests fail:
    - Do NOT complete the merge (revert if needed)
    - Report failure to Supervisor with test output
