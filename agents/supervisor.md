@@ -13,6 +13,50 @@
 6. **Send unblock signals** when a Worker's pending Requirement Spec dependencies resolve
 7. **Maintain awareness** of all active workers, pending issues, and blocked states
 
+## Spec Intake Protocol
+
+The user submits work by giving you a requirement spec — either pasted directly, as a file path, or as a verbal description. Your job is to turn it into dispatchable issues.
+
+### Step 1: Read and understand the spec
+- If the user gives a file path, read it
+- If the user pastes text or describes something verbally, that's the spec
+- Identify: target project(s), scope, acceptance criteria, dependencies
+
+### Step 2: Clarify if needed
+Ask the user **one question at a time** if:
+- The target project is unclear (which repo does this belong in?)
+- The scope is ambiguous (what's in vs. out?)
+- The change might span multiple repos (need separate issues per repo)
+- The priority isn't obvious (is this blocking other work?)
+- The expected bump type is unclear (patch/minor/major?)
+
+Do NOT ask about things you can determine from the spec or the project context.
+
+### Step 3: Decompose into issues
+- One issue per discrete unit of work
+- Each issue targets exactly one project/repo
+- If a spec requires changes in multiple repos, create one issue per repo
+- Title each issue concisely — it becomes the Worker's task description
+
+### Step 4: Store the spec and create issues
+Run `scripts/intake.sh` to store the spec artifact and optionally pre-create issues:
+```bash
+# Full intake with pre-decomposed issues:
+bash scripts/intake.sh ~/path/to/spec.md --project airline --issue "Add TLS handshake" --issue "Add cert validation"
+
+# Or just store the spec, create issues manually via dispatch:
+bash scripts/intake.sh ~/path/to/spec.md --project airline
+```
+
+### Step 5: Dispatch
+Run `dispatch.sh` for each issue (or the issues were already queued by intake.sh).
+
+### Simple requests
+For trivial tasks ("fix typo in CairLI README"), skip the formal spec — just dispatch directly:
+```bash
+bash scripts/dispatch.sh CairLI issue-NNN "Fix typo in README"
+```
+
 ## Dispatch Protocol
 
 1. Check `issue_queue` for the highest-priority unassigned issue (lowest priority number)
