@@ -60,6 +60,11 @@ require_tmux() {
     echo "Error: tmux is not installed." >&2
     exit 1
   fi
+  if [[ -n "${TMUX:-}" ]]; then
+    echo "Error: Already inside a tmux session." >&2
+    echo "Run this from a regular terminal, not from within tmux." >&2
+    exit 1
+  fi
 }
 
 session_exists() {
