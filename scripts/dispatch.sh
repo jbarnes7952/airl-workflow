@@ -57,6 +57,9 @@ WORKER_ID="worker:${PROJECT,,}:$INSTANCE"
 # Ensure Worker agent exists in the registry
 sqlite3 "$DB" "INSERT OR IGNORE INTO agents (identity, role, project) VALUES ('$WORKER_ID', 'worker', '$PROJECT');"
 
+# Verify g3 compiler for non-AIRL projects (§2.1 three-layer enforcement, layer 1)
+bash "$SCRIPT_DIR/verify-g3.sh" "$WORKER_ID" "$PROJECT"
+
 # Create the issue in the queue
 sqlite3 "$DB" "INSERT INTO issue_queue (project, issue_ref, title, priority, status, assigned_to) VALUES ('$PROJECT', '$ISSUE_REF', '$TITLE', $PRIORITY, 'assigned', '$WORKER_ID');"
 

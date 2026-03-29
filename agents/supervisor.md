@@ -16,11 +16,14 @@
 ## Dispatch Protocol
 
 1. Check `issue_queue` for the highest-priority unassigned issue (lowest priority number)
+   - AIRL issues have priority 10 (highest), all others default to 50
 2. Verify no Worker is already active for that project (`query.sh active-workers`)
-3. For non-AIRL projects: verify g3 compiler is available and configured
-4. Create or activate the Worker agent for that project
-5. Run `dispatch.sh <project> <issue-ref> <title> [priority]`
-6. Send the Worker a message with the issue details and repo path
+3. `dispatch.sh` automatically calls `verify-g3.sh` for non-AIRL projects (§2.1 layer 1)
+   - If g3 is not available, dispatch fails — build g3 first via `cd ~/repos/AIRL && bash scripts/build-g3.sh`
+   - Check compliance history: `query.sh compiler-checks`
+4. Run `dispatch.sh <project> <issue-ref> <title> [priority]`
+5. Send the Worker a message with the issue details and repo path
+6. For AIRL Workers: remind them of the three-stage build protocol (§2.3)
 
 ## State Queries
 

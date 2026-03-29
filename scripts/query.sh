@@ -79,6 +79,12 @@ case "$COMMAND" in
             "SELECT identity, role, project, status, updated_at FROM agents ORDER BY role, project;"
         ;;
 
+    compiler-checks)
+        echo "=== Compiler Checks ==="
+        sqlite3 -header -column "$DB" \
+            "SELECT worker_id, project, CASE verified WHEN 1 THEN 'PASS' ELSE 'FAIL' END AS result, checked_at FROM compiler_checks ORDER BY checked_at DESC LIMIT 20;"
+        ;;
+
     stats)
         echo "=== Workflow Statistics ==="
         echo -n "Issues queued:     "; sqlite3 "$DB" "SELECT COUNT(*) FROM issue_queue WHERE status='queued';"
@@ -101,6 +107,7 @@ case "$COMMAND" in
         echo "  approvals [status]      List Approval Specs (optionally filter by merge_status)"
         echo "  escalations             List open escalations"
         echo "  agents                  List all registered agents"
+        echo "  compiler-checks         List recent g3 compliance checks"
         echo "  stats                   Show workflow statistics"
         echo "  help                    Show this help"
         ;;
