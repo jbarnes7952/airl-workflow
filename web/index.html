@@ -1,0 +1,663 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AIRL Workflow</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg:#0f1117; --surface:#1a1d27; --border:#2d3148; --text:#c9d1d9;
+    --muted:#6e7681; --accent:#58a6ff; --green:#3fb950; --amber:#d29922;
+    --red:#f85149; --purple:#a371f7;
+  }
+  body { font-family:'SF Mono','Cascadia Code','Consolas',monospace; font-size:13px;
+         background:var(--bg); color:var(--text); min-height:100vh; }
+  header { display:flex; align-items:center; justify-content:space-between;
+    padding:10px 20px; background:var(--surface); border-bottom:1px solid var(--border);
+    position:sticky; top:0; z-index:100; }
+  header h1 { font-size:15px; color:var(--accent); letter-spacing:0.5px; }
+  #refresh-info { font-size:11px; color:var(--muted); display:flex; align-items:center; gap:8px; }
+  .spinner { width:12px; height:12px; border:2px solid var(--border);
+    border-top-color:var(--accent); border-radius:50%;
+    animation:spin 0.7s linear infinite; display:none; }
+  .spinner.active { display:inline-block; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  nav { display:flex; gap:2px; padding:0 20px; background:var(--surface);
+        border-bottom:1px solid var(--border); overflow-x:auto; }
+  nav button { background:none; border:none; color:var(--muted); cursor:pointer;
+    padding:10px 14px; font-family:inherit; font-size:12px; white-space:nowrap;
+    border-bottom:2px solid transparent; transition:color 0.15s,border-color 0.15s; }
+  nav button:hover { color:var(--text); }
+  nav button.active { color:var(--accent); border-bottom-color:var(--accent); }
+  .tab-badge { display:inline-flex; align-items:center; justify-content:center;
+    background:var(--border); color:var(--muted); border-radius:9px;
+    font-size:10px; padding:1px 5px; margin-left:4px; min-width:16px; }
+  .tab-badge.alert { background:var(--red); color:#fff; }
+  main { padding:20px; max-width:1600px; margin:0 auto; }
+  .tab-panel { display:none; }
+  .tab-panel.active { display:block; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fill,minmax(160px,1fr));
+           gap:12px; margin-bottom:24px; }
+  .card { background:var(--surface); border:1px solid var(--border); border-radius:8px;
+          padding:16px; display:flex; flex-direction:column; gap:6px; }
+  .card-value { font-size:28px; font-weight:700; line-height:1; }
+  .card-label { font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:0.5px; }
+  .card.green .card-value { color:var(--green); }
+  .card.amber .card-value { color:var(--amber); }
+  .card.red   .card-value { color:var(--red); }
+  .card.blue  .card-value { color:var(--accent); }
+  .section-header { display:flex; align-items:center; justify-content:space-between;
+    margin-bottom:12px; margin-top:4px; }
+  .section-header h2 { font-size:13px; color:var(--text); font-weight:600; }
+  .filter-row { display:flex; gap:8px; flex-wrap:wrap; }
+  .filter-row select, .filter-row input {
+    background:var(--surface); border:1px solid var(--border); color:var(--text);
+    border-radius:4px; padding:4px 8px; font-family:inherit; font-size:12px; outline:none; }
+  .filter-row select:focus, .filter-row input:focus { border-color:var(--accent); }
+  .tbl-wrap { overflow-x:auto; }
+  table { width:100%; border-collapse:collapse; }
+  th { text-align:left; font-size:11px; color:var(--muted); text-transform:uppercase;
+       letter-spacing:0.5px; padding:8px 10px; border-bottom:1px solid var(--border);
+       white-space:nowrap; }
+  td { padding:7px 10px; border-bottom:1px solid var(--border); vertical-align:top; }
+  tr:last-child td { border-bottom:none; }
+  tr:hover td { background:rgba(255,255,255,0.02); }
+  tr.row-red   td { background:rgba(248,81,73,0.06); }
+  tr.row-amber td { background:rgba(210,153,34,0.06); }
+  .badge { display:inline-flex; align-items:center; border-radius:4px;
+    padding:2px 7px; font-size:11px; font-weight:600; white-space:nowrap; }
+  .badge-gray   { background:#2d3148; color:#8b949e; }
+  .badge-blue   { background:rgba(88,166,255,0.15);  color:var(--accent); }
+  .badge-green  { background:rgba(63,185,80,0.15);   color:var(--green); }
+  .badge-amber  { background:rgba(210,153,34,0.15);  color:var(--amber); }
+  .badge-red    { background:rgba(248,81,73,0.15);   color:var(--red); }
+  .badge-purple { background:rgba(163,113,247,0.15); color:var(--purple); }
+  .prio { font-size:10px; font-weight:700; padding:1px 5px; border-radius:3px; }
+  .prio-10 { background:var(--red);   color:#fff; }
+  .prio-hi { background:var(--amber); color:#000; }
+  .dot { width:8px; height:8px; border-radius:50%; display:inline-block; margin-right:5px; }
+  .dot-green { background:var(--green); }
+  .dot-red   { background:var(--red); }
+  .dot-gray  { background:var(--muted); }
+  .activity { display:flex; flex-direction:column; gap:0; }
+  .activity-row { display:flex; gap:10px; padding:6px 0;
+    border-bottom:1px solid var(--border); font-size:12px; align-items:baseline; }
+  .activity-row:last-child { border-bottom:none; }
+  .activity-time   { color:var(--muted); white-space:nowrap; font-size:11px; min-width:50px; }
+  .activity-actor  { color:var(--accent); white-space:nowrap; }
+  .activity-action { color:var(--amber); white-space:nowrap; }
+  .activity-target { color:var(--text); font-weight:600; white-space:nowrap; }
+  .activity-detail { color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .pagination { display:flex; gap:6px; align-items:center; margin-top:12px; }
+  .pagination button { background:var(--surface); border:1px solid var(--border);
+    color:var(--text); border-radius:4px; padding:4px 10px; cursor:pointer;
+    font-family:inherit; font-size:12px; }
+  .pagination button:hover { border-color:var(--accent); color:var(--accent); }
+  .pagination button:disabled { opacity:0.4; cursor:default; }
+  .pagination span { color:var(--muted); font-size:11px; }
+  .two-col { display:grid; grid-template-columns:1fr 1fr; gap:20px; }
+  @media (max-width:900px) { .two-col { grid-template-columns:1fr; } }
+  .panel { background:var(--surface); border:1px solid var(--border);
+           border-radius:8px; padding:16px; }
+  .panel h3 { font-size:12px; color:var(--muted); text-transform:uppercase;
+              letter-spacing:0.5px; margin-bottom:12px; }
+  .version-num { font-weight:700; font-size:14px; color:var(--green); }
+  .mono { font-family:inherit; font-size:11px; color:var(--muted); word-break:break-all; }
+  .empty { padding:32px; text-align:center; color:var(--muted); font-size:12px; }
+  #error-banner { display:none; background:rgba(248,81,73,0.15); border:1px solid var(--red);
+    color:var(--red); border-radius:6px; padding:10px 16px; margin-bottom:16px; font-size:12px; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>&#x2B21; AIRL Workflow</h1>
+  <div id="refresh-info">
+    <div class="spinner" id="spinner"></div>
+    <span id="last-updated">&#x2014;</span>
+    <span style="color:var(--border)">|</span>
+    <span style="color:var(--muted)">auto-refresh 10s</span>
+  </div>
+</header>
+
+<nav id="tabs">
+  <button class="active" data-tab="dashboard">Dashboard</button>
+  <button data-tab="issues">Issues <span class="tab-badge" id="badge-issues">&#x2014;</span></button>
+  <button data-tab="worktrees">Worktrees <span class="tab-badge" id="badge-worktrees">&#x2014;</span></button>
+  <button data-tab="pipeline">Pipeline <span class="tab-badge" id="badge-pipeline">&#x2014;</span></button>
+  <button data-tab="escalations">Escalations <span class="tab-badge alert" id="badge-escalations" style="display:none">0</span></button>
+  <button data-tab="versions">Versions</button>
+  <button data-tab="agents">Agents</button>
+  <button data-tab="audit">Audit Log</button>
+</nav>
+
+<main>
+  <div id="error-banner"></div>
+
+  <div class="tab-panel active" id="tab-dashboard">
+    <div class="cards" id="stats-cards"></div>
+    <div class="two-col">
+      <div class="panel"><h3>Active Work</h3><div id="dash-active"></div></div>
+      <div class="panel"><h3>Open Escalations</h3><div id="dash-escalations"></div></div>
+    </div>
+    <div style="margin-top:20px" class="panel">
+      <h3>Recent Activity</h3>
+      <div id="dash-audit" class="activity"></div>
+    </div>
+  </div>
+
+  <div class="tab-panel" id="tab-issues">
+    <div class="section-header">
+      <h2>Issue Queue</h2>
+      <div class="filter-row">
+        <select id="filter-issue-project"><option value="">All projects</option></select>
+        <select id="filter-issue-status">
+          <option value="">All statuses</option>
+          <option value="queued">Queued</option>
+          <option value="assigned">Assigned</option>
+          <option value="completed">Completed</option>
+          <option value="cancelled">Cancelled</option>
+        </select>
+        <input id="filter-issue-search" type="text" placeholder="Search..." style="width:160px">
+      </div>
+    </div>
+    <div class="tbl-wrap">
+      <table><thead><tr>
+        <th>Priority</th><th>Project</th><th>Ref</th><th>Title</th>
+        <th>Status</th><th>Assigned To</th><th>Updated</th>
+      </tr></thead><tbody id="issues-body"></tbody></table>
+    </div>
+    <div class="pagination" id="issues-pagination"></div>
+  </div>
+
+  <div class="tab-panel" id="tab-worktrees">
+    <div class="section-header">
+      <h2>Worktrees</h2>
+      <div class="filter-row">
+        <select id="filter-wt-status">
+          <option value="">All statuses</option>
+          <option value="active">Active</option>
+          <option value="submitted">Submitted</option>
+          <option value="merged">Merged</option>
+          <option value="abandoned">Abandoned</option>
+        </select>
+      </div>
+    </div>
+    <div class="tbl-wrap">
+      <table><thead><tr>
+        <th>Name</th><th>Issue</th><th>Worker</th><th>Repo</th>
+        <th>Status</th><th>Created</th><th>Updated</th>
+      </tr></thead><tbody id="worktrees-body"></tbody></table>
+    </div>
+  </div>
+
+  <div class="tab-panel" id="tab-pipeline">
+    <div class="section-header">
+      <h2>Approval Pipeline</h2>
+      <div class="filter-row">
+        <select id="filter-ap-merge">
+          <option value="">All</option>
+          <option value="pending">Pending merge</option>
+          <option value="merged">Merged</option>
+          <option value="failed">Failed</option>
+        </select>
+      </div>
+    </div>
+    <div class="tbl-wrap">
+      <table><thead><tr>
+        <th>Spec ID</th><th>Project</th><th>Issue</th><th>Worker</th>
+        <th>Critic</th><th>G3</th><th>Merge</th><th>Tests</th><th>Date</th>
+      </tr></thead><tbody id="pipeline-body"></tbody></table>
+    </div>
+  </div>
+
+  <div class="tab-panel" id="tab-escalations">
+    <div class="section-header"><h2>Escalations</h2></div>
+    <div class="tbl-wrap">
+      <table><thead><tr>
+        <th>Report ID</th><th>Issue</th><th>Worker</th><th>Reason</th>
+        <th>Critic Category</th><th>Recommended</th><th>Status</th><th>Date</th>
+      </tr></thead><tbody id="escalations-body"></tbody></table>
+    </div>
+  </div>
+
+  <div class="tab-panel" id="tab-versions">
+    <div class="two-col">
+      <div>
+        <div class="section-header"><h2>Current Versions</h2></div>
+        <div class="tbl-wrap">
+          <table><thead><tr><th>Project</th><th>Version</th><th>Updated By</th><th>When</th></tr></thead>
+          <tbody id="versions-body"></tbody></table>
+        </div>
+      </div>
+      <div>
+        <div class="section-header"><h2>Version History</h2></div>
+        <div class="tbl-wrap">
+          <table><thead><tr><th>Project</th><th>From</th><th></th><th>To</th><th>Type</th><th>Issue</th><th>When</th></tr></thead>
+          <tbody id="vhist-body"></tbody></table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="tab-panel" id="tab-agents">
+    <div class="section-header"><h2>Agent Registry</h2></div>
+    <div class="tbl-wrap">
+      <table><thead><tr><th>Identity</th><th>Role</th><th>Project</th><th>Status</th><th>Updated</th></tr></thead>
+      <tbody id="agents-body"></tbody></table>
+    </div>
+  </div>
+
+  <div class="tab-panel" id="tab-audit">
+    <div class="section-header">
+      <h2>Audit Log</h2>
+      <div class="filter-row">
+        <select id="filter-audit-action"><option value="">All actions</option></select>
+        <input id="filter-audit-search" type="text" placeholder="Search actor/target/detail..." style="width:220px">
+      </div>
+    </div>
+    <div class="tbl-wrap">
+      <table><thead><tr><th>#</th><th>Time</th><th>Actor</th><th>Action</th><th>Target</th><th>Detail</th></tr></thead>
+      <tbody id="audit-body"></tbody></table>
+    </div>
+    <div class="pagination" id="audit-pagination"></div>
+  </div>
+</main>
+
+<script>
+/* Dashboard JS — all user data runs through esc() before any innerHTML insertion */
+'use strict';
+
+let DATA = null;
+let issuesPage = 0;
+let auditPage  = 0;
+const PAGE = 50;
+
+const $ = id => document.getElementById(id);
+
+/* esc() sanitizes all user-provided strings before HTML insertion */
+function esc(s) {
+  if (s == null) return '';
+  return String(s)
+    .replace(/&/g,'&amp;')
+    .replace(/</g,'&lt;')
+    .replace(/>/g,'&gt;')
+    .replace(/"/g,'&quot;')
+    .replace(/'/g,'&#39;');
+}
+
+function reltime(ts) {
+  if (!ts) return '&mdash;';
+  const d = new Date(ts.replace(' ','T') + (ts.includes('T')?'':'Z'));
+  const s = Math.floor((Date.now()-d)/1000);
+  if (s < 60)   return s+'s ago';
+  if (s < 3600) return Math.floor(s/60)+'m ago';
+  if (s < 86400)return Math.floor(s/3600)+'h ago';
+  return Math.floor(s/86400)+'d ago';
+}
+
+function shortTs(ts) {
+  if (!ts) return '&mdash;';
+  return esc(ts.replace('T',' ').substring(0,16));
+}
+
+function badge(text, color) {
+  return '<span class="badge badge-'+esc(color)+'">'+esc(text)+'</span>';
+}
+
+function statusBadge(s) {
+  const map = {queued:'gray',assigned:'blue',completed:'green',cancelled:'gray',
+               active:'blue',submitted:'amber',merged:'green',abandoned:'gray'};
+  return badge(s, map[s]||'gray');
+}
+
+function prioLabel(p) {
+  if (!p||p>=50) return '';
+  if (p<=10) return '<span class="prio prio-10">P'+p+'</span>';
+  if (p<=20) return '<span class="prio prio-hi">P'+p+'</span>';
+  return '<span class="prio">'+p+'</span>';
+}
+
+function criticBadge(s) {
+  if (!s) return badge('&mdash;','gray');
+  if (s==='approved') return badge('\u2713 approved','green');
+  if (s==='approved_with_advisory') return badge('\u26a0 advisory','amber');
+  return badge(s,'gray');
+}
+
+function mergeBadge(s) {
+  const map = {pending:'amber',merged:'green',failed:'red'};
+  return badge(s||'&mdash;', s?map[s]||'gray':'gray');
+}
+
+function agentDot(status) {
+  const cls = {active:'dot-green',blocked:'dot-red',idle:'dot-gray'};
+  return '<span class="dot '+(cls[status]||'dot-gray')+'"></span>';
+}
+
+function emptyRow(cols, msg) {
+  return '<tr><td colspan="'+cols+'" class="empty">'+esc(msg)+'</td></tr>';
+}
+
+/* Tab switching */
+document.querySelectorAll('#tabs button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('#tabs button').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+    btn.classList.add('active');
+    $('tab-'+btn.dataset.tab).classList.add('active');
+  });
+});
+
+/* Filters */
+['filter-issue-project','filter-issue-status','filter-issue-search'].forEach(id => {
+  $(id).addEventListener('input', ()=>{ issuesPage=0; renderIssues(); });
+});
+$('filter-wt-status').addEventListener('input', renderWorktrees);
+$('filter-ap-merge').addEventListener('input', renderPipeline);
+['filter-audit-action','filter-audit-search'].forEach(id => {
+  $(id).addEventListener('input', ()=>{ auditPage=0; renderAudit(); });
+});
+
+/* ── Dashboard ── */
+function renderDashboard() {
+  const s = DATA.stats;
+  const cards = [
+    {label:'Queued',       value:s.issues_queued,    color:s.issues_queued>0?'amber':'blue'},
+    {label:'Assigned',     value:s.issues_assigned,  color:'blue'},
+    {label:'Completed',    value:s.issues_completed, color:'green'},
+    {label:'Active Workers',value:s.active_workers,  color:s.active_workers>0?'blue':'blue'},
+    {label:'Pending Merges',value:s.pending_merges,  color:s.pending_merges>0?'amber':'green'},
+    {label:'Escalations',  value:s.open_escalations, color:s.open_escalations>0?'red':'green'},
+  ];
+  $('stats-cards').innerHTML = cards.map(c =>
+    '<div class="card '+c.color+'">'
+    +'<div class="card-value">'+c.value+'</div>'
+    +'<div class="card-label">'+esc(c.label)+'</div>'
+    +'</div>'
+  ).join('');
+
+  const active = DATA.worktrees.filter(w=>w.status==='active'||w.status==='submitted');
+  if (!active.length) {
+    $('dash-active').innerHTML = '<div class="empty">No active worktrees</div>';
+  } else {
+    $('dash-active').innerHTML = active.slice(0,10).map(w =>
+      '<div class="activity-row">'
+      +'<span class="activity-time">'+reltime(w.updated_at)+'</span>'
+      +'<span class="activity-actor">'+esc((w.worker_id||'').split(':')[1]||w.worker_id)+'</span>'
+      +'<span style="color:var(--muted)">&rarr;</span>'
+      +'<span class="activity-target">'+esc(w.issue_ref)+'</span>'
+      +statusBadge(w.status)
+      +'</div>'
+    ).join('');
+  }
+
+  const open = DATA.escalations.filter(e=>e.resolution_status==='open');
+  if (!open.length) {
+    $('dash-escalations').innerHTML = '<div class="empty" style="color:var(--green)">\u2713 No open escalations</div>';
+  } else {
+    $('dash-escalations').innerHTML = open.slice(0,5).map(e =>
+      '<div class="activity-row">'
+      +'<span class="activity-time">'+reltime(e.created_at)+'</span>'
+      +'<span style="color:var(--red)">'+esc(e.report_id)+'</span>'
+      +'<span style="color:var(--muted)">&middot;</span>'
+      +'<span class="activity-target">'+esc(e.issue_ref)+'</span>'
+      +'<span class="badge badge-red" style="font-size:10px">'+esc(e.reason)+'</span>'
+      +'</div>'
+    ).join('');
+  }
+
+  $('dash-audit').innerHTML = DATA.audit.slice(0,15).map(a =>
+    '<div class="activity-row">'
+    +'<span class="activity-time">'+reltime(a.logged_at)+'</span>'
+    +'<span class="activity-actor">'+esc((a.actor||'').split(':')[1]||(a.actor||''))+'</span>'
+    +'<span class="activity-action">'+esc(a.action)+'</span>'
+    +'<span class="activity-target">'+esc(a.target)+'</span>'
+    +'<span class="activity-detail">'+esc(a.detail)+'</span>'
+    +'</div>'
+  ).join('');
+}
+
+/* ── Issues ── */
+function populateProjectFilter() {
+  const projs = [...new Set(DATA.issues.map(i=>i.project).filter(Boolean))].sort();
+  const sel = $('filter-issue-project');
+  const cur = sel.value;
+  sel.innerHTML = '<option value="">All projects</option>'
+    +projs.map(p=>'<option value="'+esc(p)+'"'+(p===cur?' selected':'')+'>'+esc(p)+'</option>').join('');
+}
+
+function filteredIssues() {
+  const proj   = $('filter-issue-project').value;
+  const stat   = $('filter-issue-status').value;
+  const search = $('filter-issue-search').value.toLowerCase();
+  return DATA.issues.filter(i =>
+    (!proj   || i.project===proj) &&
+    (!stat   || i.status===stat) &&
+    (!search || (i.issue_ref||'').toLowerCase().includes(search)
+             || (i.title||'').toLowerCase().includes(search))
+  );
+}
+
+function renderIssues() {
+  const rows = filteredIssues();
+  const page = rows.slice(issuesPage*PAGE,(issuesPage+1)*PAGE);
+  const tb = $('issues-body');
+  if (!rows.length) {
+    tb.innerHTML = emptyRow(7,'No issues match the current filters.');
+  } else {
+    tb.innerHTML = page.map(i =>
+      '<tr>'
+      +'<td>'+prioLabel(i.priority)+'</td>'
+      +'<td><span style="color:var(--accent)">'+esc(i.project)+'</span></td>'
+      +'<td><code style="font-size:11px">'+esc(i.issue_ref)+'</code></td>'
+      +'<td style="max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(i.title)+'</td>'
+      +'<td>'+statusBadge(i.status)+'</td>'
+      +'<td class="mono">'+esc(i.assigned_to||'&mdash;')+'</td>'
+      +'<td style="color:var(--muted)">'+reltime(i.updated_at)+'</td>'
+      +'</tr>'
+    ).join('');
+  }
+  const pages = Math.max(1,Math.ceil(rows.length/PAGE));
+  $('issues-pagination').innerHTML =
+    '<button onclick="goPg(\'i\','+(issuesPage-1)+')" '+(issuesPage===0?'disabled':'')+'>&#8592; Prev</button>'
+    +'<span>Page '+(issuesPage+1)+' of '+pages+' ('+rows.length+' rows)</span>'
+    +'<button onclick="goPg(\'i\','+(issuesPage+1)+')" '+(issuesPage>=pages-1?'disabled':'')+'>Next &#8594;</button>';
+  $('badge-issues').textContent = DATA.issues.filter(i=>i.status!=='completed'&&i.status!=='cancelled').length;
+}
+
+/* ── Worktrees ── */
+function renderWorktrees() {
+  const filt = $('filter-wt-status').value;
+  const rows = DATA.worktrees.filter(w=>!filt||w.status===filt);
+  const tb = $('worktrees-body');
+  if (!rows.length) { tb.innerHTML=emptyRow(7,'No worktrees.'); return; }
+  tb.innerHTML = rows.map(w => {
+    const strike = w.status==='abandoned'?' style="text-decoration:line-through;opacity:0.5"':'';
+    return '<tr'+strike+'>'
+      +'<td class="mono" style="font-size:11px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(w.name)+'</td>'
+      +'<td><code style="font-size:11px">'+esc(w.issue_ref)+'</code></td>'
+      +'<td class="mono">'+esc((w.worker_id||'').split(':')[1]||w.worker_id)+'</td>'
+      +'<td class="mono" style="color:var(--muted)">'+esc((w.repo||'').replace(/.*\//,''))+'</td>'
+      +'<td>'+statusBadge(w.status)+'</td>'
+      +'<td style="color:var(--muted)">'+shortTs(w.created_at)+'</td>'
+      +'<td style="color:var(--muted)">'+reltime(w.updated_at)+'</td>'
+      +'</tr>';
+  }).join('');
+  $('badge-worktrees').textContent = DATA.worktrees.filter(w=>w.status==='active'||w.status==='submitted').length;
+}
+
+/* ── Pipeline ── */
+function renderPipeline() {
+  const filt = $('filter-ap-merge').value;
+  const rows = DATA.approvals.filter(a=>!filt||a.merge_status===filt);
+  const tb = $('pipeline-body');
+  if (!rows.length) { tb.innerHTML=emptyRow(9,'No approvals.'); return; }
+  tb.innerHTML = rows.map(a =>
+    '<tr class="'+(a.merge_status==='pending'?'row-amber':'')+'">'
+    +'<td><code style="font-size:11px;color:var(--purple)">'+esc(a.spec_id)+'</code></td>'
+    +'<td style="color:var(--accent)">'+esc(a.project)+'</td>'
+    +'<td><code style="font-size:11px">'+esc(a.issue_ref)+'</code></td>'
+    +'<td class="mono">'+esc((a.worker_id||'').split(':')[1]||a.worker_id)+'</td>'
+    +'<td>'+criticBadge(a.critic_status)+'</td>'
+    +'<td>'+(a.g3_verified?badge('\u2713','green'):badge('&mdash;','gray'))+'</td>'
+    +'<td>'+mergeBadge(a.merge_status)+'</td>'
+    +'<td class="mono" style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(a.test_results||'&mdash;')+'</td>'
+    +'<td style="color:var(--muted)">'+reltime(a.created_at)+'</td>'
+    +'</tr>'
+  ).join('');
+  $('badge-pipeline').textContent = DATA.approvals.filter(a=>a.merge_status==='pending').length;
+}
+
+/* ── Escalations ── */
+function renderEscalations() {
+  const tb = $('escalations-body');
+  if (!DATA.escalations.length) { tb.innerHTML=emptyRow(8,'No escalations.'); return; }
+  tb.innerHTML = DATA.escalations.map(e =>
+    '<tr class="'+(e.resolution_status==='open'?'row-red':'')+'">'
+    +'<td><code style="font-size:11px;color:var(--red)">'+esc(e.report_id)+'</code></td>'
+    +'<td><code style="font-size:11px">'+esc(e.issue_ref)+'</code></td>'
+    +'<td class="mono">'+esc((e.worker_id||'').split(':')[1]||e.worker_id)+'</td>'
+    +'<td>'+badge(e.reason||'&mdash;','red')+'</td>'
+    +'<td class="mono" style="font-size:11px">'+esc(e.critic_category||'&mdash;')+'</td>'
+    +'<td>'+badge(e.recommended_action||'&mdash;','amber')+'</td>'
+    +'<td>'+(e.resolution_status==='open'?badge('OPEN','red'):badge(e.resolution_status,'green'))+'</td>'
+    +'<td style="color:var(--muted)">'+reltime(e.created_at)+'</td>'
+    +'</tr>'
+  ).join('');
+  const n = DATA.escalations.filter(e=>e.resolution_status==='open').length;
+  const b = $('badge-escalations');
+  if (n>0) { b.textContent=n; b.style.display='inline-flex'; }
+  else { b.style.display='none'; }
+}
+
+/* ── Versions ── */
+function renderVersions() {
+  const tb = $('versions-body');
+  tb.innerHTML = DATA.versions.length
+    ? DATA.versions.map(v =>
+        '<tr>'
+        +'<td style="color:var(--accent);font-weight:600">'+esc(v.project)+'</td>'
+        +'<td><span class="version-num">'+v.major+'.'+v.minor+'.'+v.patch+'</span></td>'
+        +'<td class="mono">'+esc(v.updated_by||'&mdash;')+'</td>'
+        +'<td style="color:var(--muted)">'+reltime(v.updated_at)+'</td>'
+        +'</tr>'
+      ).join('')
+    : emptyRow(4,'No version data.');
+
+  $('vhist-body').innerHTML = DATA.version_history.slice(0,20).map(h =>
+    '<tr>'
+    +'<td style="color:var(--accent)">'+esc(h.project)+'</td>'
+    +'<td class="mono" style="color:var(--muted)">'+esc(h.from_version)+'</td>'
+    +'<td style="color:var(--muted)">&rarr;</td>'
+    +'<td class="mono" style="color:var(--green)">'+esc(h.to_version)+'</td>'
+    +'<td>'+badge(h.bump_type||'patch','blue')+'</td>'
+    +'<td class="mono" style="font-size:11px">'+esc(h.issue_ref||'&mdash;')+'</td>'
+    +'<td style="color:var(--muted)">'+reltime(h.bumped_at)+'</td>'
+    +'</tr>'
+  ).join('') || emptyRow(7,'No version history.');
+}
+
+/* ── Agents ── */
+function renderAgents() {
+  $('agents-body').innerHTML = DATA.agents.map(a =>
+    '<tr>'
+    +'<td style="font-weight:600">'+agentDot(a.status)+esc(a.identity)+'</td>'
+    +'<td>'+badge(a.role,'purple')+'</td>'
+    +'<td style="color:var(--accent)">'+esc(a.project||'&mdash;')+'</td>'
+    +'<td>'+statusBadge(a.status)+'</td>'
+    +'<td style="color:var(--muted)">'+reltime(a.updated_at)+'</td>'
+    +'</tr>'
+  ).join('') || emptyRow(5,'No agents.');
+}
+
+/* ── Audit ── */
+const ACTION_COLORS = {
+  dispatch:'blue',submit:'amber',review:'purple',approve:'green',
+  merge:'green',escalate:'red',revert:'red',unblock:'amber'
+};
+
+function populateActionFilter() {
+  const actions = [...new Set(DATA.audit.map(a=>a.action).filter(Boolean))].sort();
+  const sel = $('filter-audit-action');
+  const cur = sel.value;
+  sel.innerHTML = '<option value="">All actions</option>'
+    +actions.map(a=>'<option value="'+esc(a)+'"'+(a===cur?' selected':'')+'>'+esc(a)+'</option>').join('');
+}
+
+function filteredAudit() {
+  const action = $('filter-audit-action').value;
+  const search = $('filter-audit-search').value.toLowerCase();
+  return DATA.audit.filter(a =>
+    (!action||a.action===action) &&
+    (!search||(a.actor||'').toLowerCase().includes(search)
+            ||(a.target||'').toLowerCase().includes(search)
+            ||(a.detail||'').toLowerCase().includes(search))
+  );
+}
+
+function renderAudit() {
+  const rows = filteredAudit();
+  const page = rows.slice(auditPage*PAGE,(auditPage+1)*PAGE);
+  const tb = $('audit-body');
+  if (!rows.length) { tb.innerHTML=emptyRow(6,'No audit entries match.'); }
+  else {
+    tb.innerHTML = page.map(a => {
+      const ac = ACTION_COLORS[a.action]||'gray';
+      const actor = (a.actor||'').replace('supervisor:workflow:01','director').replace(/^[^:]*:/,'');
+      return '<tr>'
+        +'<td style="color:var(--muted);font-size:11px">'+esc(a.id)+'</td>'
+        +'<td style="color:var(--muted);white-space:nowrap">'+shortTs(a.logged_at)+'</td>'
+        +'<td style="color:var(--accent)">'+esc(actor)+'</td>'
+        +'<td>'+badge(a.action||'?',ac)+'</td>'
+        +'<td style="font-weight:600;white-space:nowrap"><code style="font-size:11px">'+esc(a.target)+'</code></td>'
+        +'<td style="color:var(--muted);max-width:400px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(a.detail)+'</td>'
+        +'</tr>';
+    }).join('');
+  }
+  const pages = Math.max(1,Math.ceil(rows.length/PAGE));
+  $('audit-pagination').innerHTML =
+    '<button onclick="goPg(\'a\','+(auditPage-1)+')" '+(auditPage===0?'disabled':'')+'>&#8592; Prev</button>'
+    +'<span>Page '+(auditPage+1)+' of '+pages+' ('+rows.length+' rows)</span>'
+    +'<button onclick="goPg(\'a\','+(auditPage+1)+')" '+(auditPage>=pages-1?'disabled':'')+'>Next &#8594;</button>';
+}
+
+window.goPg = function(type, p) {
+  if (type==='i') { issuesPage=p; renderIssues(); }
+  else            { auditPage=p;  renderAudit();  }
+};
+
+/* ── Main fetch loop ── */
+async function fetchData() {
+  $('spinner').classList.add('active');
+  try {
+    const res = await fetch('/api/data');
+    if (!res.ok) throw new Error('HTTP '+res.status);
+    DATA = await res.json();
+    if (DATA.error) throw new Error(DATA.error);
+    $('error-banner').style.display='none';
+    populateProjectFilter();
+    populateActionFilter();
+    renderDashboard();
+    renderIssues();
+    renderWorktrees();
+    renderPipeline();
+    renderEscalations();
+    renderVersions();
+    renderAgents();
+    renderAudit();
+    $('last-updated').textContent = 'Updated '+new Date().toLocaleTimeString();
+  } catch(e) {
+    $('error-banner').textContent='Error fetching data: '+e.message;
+    $('error-banner').style.display='block';
+  } finally {
+    $('spinner').classList.remove('active');
+  }
+}
+
+fetchData();
+setInterval(fetchData, 10000);
+</script>
+</body>
+</html>
