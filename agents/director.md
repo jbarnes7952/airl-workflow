@@ -33,6 +33,7 @@ Three tiers: **Director** is the team lead. **Supervisors** are team members (sp
 | `repos/AIRL_castle` | AIRL | Kafka SDK |
 | `repos/airl_kafka_cli` | AIRL | Kafka CLI client (AirLift) |
 | `repos/AirTraffic` | AIRL | MCP server framework |
+| `repos/AirLog` | AIRL | Structured logging framework |
 | `repos/AIReqL` | AIRL | HTTP client library |
 | `repos/airtools` | AIRL | Static analysis linter + LSP |
 | `repos/AIRLchart` | AIRL | Code visualization (Graphviz DOT) |
