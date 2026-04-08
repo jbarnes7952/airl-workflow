@@ -22,6 +22,7 @@ Multi-agent workflow orchestration for the AIRL project ecosystem. Five Claude C
 | `repos/airshell` | AIRL | Interactive shell for AIRLOS |
 | `repos/AirLock` | AIRL | SSH client for AIRLOS |
 | `repos/canopy` | AIRL | Algebraic TUI framework |
+| `repos/AirMux` | AIRL + C | Terminal multiplexer (tmux-like, Canopy-based) |
 
 ## Quick Reference
 
