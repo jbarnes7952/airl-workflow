@@ -32,10 +32,37 @@ else
     PRIORITY=50
 fi
 
-# Validate project
-VALID_PROJECTS="AIRL CairLI airline AIRL_castle airl_kafka_cli AirTraffic"
-if ! echo "$VALID_PROJECTS" | grep -qw "$PROJECT"; then
-    echo "Error: Unknown project '$PROJECT'. Valid: $VALID_PROJECTS"
+# Validate project — check if repo directory exists (supports dynamic project addition)
+REPO_PATH="$HOME/repos/$PROJECT"
+if [[ ! -d "$REPO_PATH" ]]; then
+    echo "Error: No repo found at $REPO_PATH for project '$PROJECT'."
+    echo "Known repos:"
+    ls -d "$HOME/repos"/*/ 2>/dev/null | xargs -n1 basename | sort
+    exit 1
+fi
+
+# Gate: refuse dispatch if *orphaned* unmerged worktrees exist for this project.
+# Worktrees owned by an active worker are legitimate and do not block dispatch.
+ORPHANED=$(git -C "$REPO_PATH" worktree list 2>/dev/null | tail -n +2 | while IFS= read -r line; do
+    branch=$(echo "$line" | grep -oP '\[.*?\]' | tr -d '[]')
+    [[ -z "$branch" ]] && continue
+    # Skip if already merged
+    git -C "$REPO_PATH" merge-base --is-ancestor "$branch" main &>/dev/null 2>&1 && continue
+    # Skip if an active worker owns this branch (branch matches an active worker's issue-ref)
+    OWNER=$(sqlite3 "$DB" "
+        SELECT w.worker_id FROM worktrees w
+        JOIN agents a ON a.identity = w.worker_id
+        WHERE w.repo LIKE '%$PROJECT%'
+          AND w.name LIKE '%$branch%'
+          AND a.status = 'active'
+        LIMIT 1;")
+    [[ -n "$OWNER" ]] && continue
+    echo "$branch"
+done)
+if [[ -n "$ORPHANED" ]]; then
+    echo "Error: Orphaned unmerged worktrees found for '$PROJECT' (no active worker owns them):"
+    echo "$ORPHANED" | sed 's/^/  /'
+    echo "Merge or drop these before dispatching. Run: bash scripts/worktree-audit.sh"
     exit 1
 fi
 
@@ -60,21 +87,19 @@ sqlite3 "$DB" "INSERT OR IGNORE INTO agents (identity, role, project) VALUES ('$
 # Verify g3 compiler for non-AIRL projects (§2.1 three-layer enforcement, layer 1)
 bash "$SCRIPT_DIR/verify-g3.sh" "$WORKER_ID" "$PROJECT"
 
-# Create the issue in the queue
-sqlite3 "$DB" "INSERT INTO issue_queue (project, issue_ref, title, priority, status, assigned_to) VALUES ('$PROJECT', '$ISSUE_REF', '$TITLE', $PRIORITY, 'assigned', '$WORKER_ID');"
+# Create the issue in the queue (or assign if already queued by intake.sh)
+EXISTING_ISSUE=$(sqlite3 "$DB" "SELECT issue_ref FROM issue_queue WHERE issue_ref='$ISSUE_REF';")
+if [[ -n "$EXISTING_ISSUE" ]]; then
+    sqlite3 "$DB" "UPDATE issue_queue SET status='assigned', assigned_to='$WORKER_ID', updated_at=datetime('now') WHERE issue_ref='$ISSUE_REF';"
+else
+    sqlite3 "$DB" "INSERT INTO issue_queue (project, issue_ref, title, priority, status, assigned_to) VALUES ('$PROJECT', '$ISSUE_REF', '$TITLE', $PRIORITY, 'assigned', '$WORKER_ID');"
+fi
 
 # Activate the Worker
 sqlite3 "$DB" "UPDATE agents SET status='active', updated_at=datetime('now') WHERE identity='$WORKER_ID';"
 
-# Determine repo path
-case "$PROJECT" in
-    AIRL)            REPO_PATH="~/repos/AIRL" ;;
-    CairLI)          REPO_PATH="~/repos/CairLI" ;;
-    airline)         REPO_PATH="~/repos/airline" ;;
-    AIRL_castle)     REPO_PATH="~/repos/AIRL_castle" ;;
-    airl_kafka_cli)  REPO_PATH="~/repos/airl_kafka_cli" ;;
-    AirTraffic)      REPO_PATH="~/repos/AirTraffic" ;;
-esac
+# Repo path uses convention: ~/repos/$PROJECT (validated above)
+REPO_PATH="~/repos/$PROJECT"
 
 # Create worktree record
 WORKTREE_NAME="$WORKER_ID/$ISSUE_REF"

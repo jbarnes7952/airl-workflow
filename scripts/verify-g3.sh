@@ -19,9 +19,9 @@ fi
 WORKER_ID="$1"
 PROJECT="$2"
 
-# AIRL uses cargo, not g3 — skip verification
-if [[ "$PROJECT" == "AIRL" ]]; then
-    echo "Project AIRL uses cargo/bootstrap — g3 verification N/A."
+# AIRL uses cargo, AIRLOS uses C toolchain — skip g3 verification
+if [[ "$PROJECT" == "AIRL" || "$PROJECT" == "AIRLOS" ]]; then
+    echo "Project $PROJECT does not use g3 — verification N/A."
     sqlite3 "$DB" "INSERT INTO compiler_checks (worker_id, project, verified) VALUES ('$WORKER_ID', '$PROJECT', 1);"
     exit 0
 fi

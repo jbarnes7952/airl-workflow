@@ -11,3 +11,7 @@ artifacts/escalations/
 artifacts/submissions/
 artifacts/reviews/
 artifacts/specs/
+
+# Claude Code internal state
+.claude/worktrees/
+.z3-trace

@@ -68,6 +68,12 @@ case "$PROJECT" in
     airline)         REPO_PATH="$HOME/repos/airline" ;;
     AIRL_castle)     REPO_PATH="$HOME/repos/AIRL_castle" ;;
     airl_kafka_cli)  REPO_PATH="$HOME/repos/airl_kafka_cli" ;;
+    AirTraffic)      REPO_PATH="$HOME/repos/AirTraffic" ;;
+    airtools)        REPO_PATH="$HOME/repos/airtools" ;;
+    AIRLchart)       REPO_PATH="$HOME/repos/AIRLchart" ;;
+    AIReqL)          REPO_PATH="$HOME/repos/AIReqL" ;;
+    AIRLOS)          REPO_PATH="$HOME/repos/AIRLOS" ;;
+    *)               REPO_PATH="$HOME/repos/$PROJECT" ;;
 esac
 
 if [[ -d "$REPO_PATH" ]]; then

@@ -51,7 +51,7 @@ echo "Spec:     $SPEC_ID → completed"
 if [[ -n "$UNBLOCKED" ]]; then
     echo "Unblocked:$UNBLOCKED"
     echo ""
-    echo "These Workers can now resume work. Send them an unblock signal."
+    echo "These Workers can now resume work."
 else
     echo "No Workers fully unblocked (may have other pending dependencies)."
 fi

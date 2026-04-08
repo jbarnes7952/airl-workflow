@@ -58,11 +58,15 @@ fi
 
 # Generate Approval Spec ID
 YEAR=$(date +%Y)
-NEXT_ID=$(sqlite3 "$DB" "SELECT COALESCE(MAX(CAST(SUBSTR(spec_id, 13) AS INTEGER)), 0) + 1 FROM approval_specs WHERE spec_id LIKE 'APPROVE-$YEAR-%';")
+NEXT_ID=$(sqlite3 "$DB" "SELECT COALESCE(MAX(CAST(SUBSTR(spec_id, 14) AS INTEGER)), 0) + 1 FROM approval_specs WHERE spec_id LIKE 'APPROVE-$YEAR-%';")
 SPEC_ID=$(printf "APPROVE-%s-%03d" "$YEAR" "$NEXT_ID")
 
+# Escape single quotes for SQLite (double them)
+SUMMARY_SQL="${SUMMARY//\'/\'\'}"
+TEST_RESULTS_SQL="${TEST_RESULTS//\'/\'\'}"
+
 # Insert Approval Spec into database
-sqlite3 "$DB" "INSERT INTO approval_specs (spec_id, project, repo, worker_id, issue_ref, worktree, summary, test_results, g3_verified, critic_status, merge_status) VALUES ('$SPEC_ID', '$PROJECT', '$REPO', '$WORKER_ID', '$ISSUE_REF', '$WORKTREE', '$SUMMARY', '$TEST_RESULTS', $G3_CLAUSE, '$CRITIC_STATUS', 'pending');"
+sqlite3 "$DB" "INSERT INTO approval_specs (spec_id, project, repo, worker_id, issue_ref, worktree, summary, test_results, g3_verified, critic_status, merge_status) VALUES ('$SPEC_ID', '$PROJECT', '$REPO', '$WORKER_ID', '$ISSUE_REF', '$WORKTREE', '$SUMMARY_SQL', '$TEST_RESULTS_SQL', $G3_CLAUSE, '$CRITIC_STATUS', 'pending');"
 
 # Read Critic notes if review exists
 REVIEW_PATH="$ROOT_DIR/artifacts/reviews/$SUBMISSION_ID-review.md"

@@ -3,6 +3,18 @@
 **Identity template:** `worker:{project}:{instance}` (e.g., `worker:airl:01`, `worker:cairli:01`)
 **Role:** Implements assigned issues within a single repo
 
+## Polling for Work
+
+On startup and after completing each task, check the issue queue for assignments:
+
+```bash
+bash ~/repos/airl-workflow/scripts/query.sh issue-queue
+```
+
+If an issue is `assigned` to your identity (e.g., `worker:airtraffic:01`), that is your current task. Read the spec artifact linked in `artifacts/specs/` for full context, then begin the worktree protocol below.
+
+If no issues are assigned to you, wait.
+
 ## Pre-Flight: Read the Target Repo's CLAUDE.md
 
 **Before doing any work**, read the CLAUDE.md in your assigned repo. It contains project-specific build commands, conventions, architecture notes, and known issues. Your work must conform to those instructions — they take precedence over generic rules in this file.
@@ -14,6 +26,7 @@
 | airline | `~/repos/airline/CLAUDE.md` |
 | AIRL_castle | `~/repos/AIRL_castle/CLAUDE.md` |
 | airl_kafka_cli | `~/repos/airl_kafka_cli/CLAUDE.md` |
+| AirTraffic | `~/repos/AirTraffic/CLAUDE.md` |
 
 For AIRL specifically: also read `AIRL-Header.md` before writing any `.airl` file (blocking requirement from the project's CLAUDE.md).
 
@@ -34,6 +47,29 @@ For AIRL specifically: also read `AIRL-Header.md` before writing any `.airl` fil
 - May invoke `bash scripts/build-g3.sh` (Stage 2, ~23 min)
 - Must run g3 test suite (Stage 3)
 - All three stages must pass before submission
+
+**IMPORTANT — redirect build output to avoid context bloat:**
+```bash
+cargo build --features jit,aot > /tmp/cargo-build.log 2>&1 \
+  && echo "Stage 1 OK" || { tail -30 /tmp/cargo-build.log; exit 1; }
+
+bash scripts/build-g3.sh > /tmp/g3-build.log 2>&1 \
+  && echo "Stage 2 OK" || { tail -30 /tmp/g3-build.log; exit 1; }
+```
+Never let raw cargo/g3 build output stream into context — it is thousands of lines and will exhaust the context window. Only read the log tail on failure.
+
+**IMPORTANT — redirect test output too:**
+```bash
+cargo test > /tmp/cargo-test.log 2>&1 \
+  && grep -E "^test result" /tmp/cargo-test.log \
+  || { tail -40 /tmp/cargo-test.log; exit 1; }
+
+# For g3/make test suites:
+make test > /tmp/make-test.log 2>&1 \
+  && tail -5 /tmp/make-test.log \
+  || { tail -40 /tmp/make-test.log; exit 1; }
+```
+On success, only read the summary line(s). On failure, read the tail for diagnosis.
 
 ### All Other Project Workers
 - **Must compile exclusively with g3:** `./g3 -- input.airl -o output`
