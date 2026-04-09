@@ -165,6 +165,24 @@ UPDATE issue_queue SET arch_constraint='x86_64' WHERE issue_ref='issue-NNN';
 
 Issues with `arch_constraint` are only picked up by directors running on the matching arch. Issues with no constraint are claimed by any arch.
 
+### Background Polling (Multi-Director)
+
+To enable automatic pickup without restarting the director session, run the
+poll loop in a separate terminal on the idle machine:
+
+    bash scripts/director-poll.sh &
+
+The poll loop checks for queued work every 60 seconds (configurable via
+`POLL_INTERVAL`). When it claims an issue, it automatically starts a fresh
+director session for that issue.
+
+For a single manual check (useful for testing):
+
+    bash scripts/director-poll.sh --once
+
+The poll loop is arch-aware — it will only claim issues that match the
+current machine's architecture (or issues with no arch constraint).
+
 ### Supervisor Dispatch
 
 Group issues by repo. For each repo with dispatched issues, spawn one Supervisor. **This is a two-step process — NEVER skip TeamCreate.**

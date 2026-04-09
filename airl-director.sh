@@ -47,6 +47,12 @@ echo "  Database: db/workflow.db"
 echo "  User: $AIRL_USER"
 echo ""
 
+# Surface any pre-claimed issue hint from the poll loop
+if [[ -n "${AIRL_AUTOPICKUP_HINT:-}" ]]; then
+    echo "[director] Auto-pickup hint: issue $AIRL_AUTOPICKUP_HINT is pre-claimed and ready"
+    export AIRL_AUTOPICKUP_HINT
+fi
+
 exec claude --permission-mode auto \
   --allowedTools "Bash(*) Edit Read Write Glob Grep Agent" \
   --append-system-prompt-file "$SCRIPT_DIR/agents/director.md" \
