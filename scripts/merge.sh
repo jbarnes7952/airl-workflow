@@ -64,12 +64,14 @@ echo "Worker:   $WORKER_ID"
 echo "Worktree: $WORKTREE_PATH"
 echo ""
 
-# Update state: merge successful
+# Update state: merge successful (atomic transaction)
 sqlite3 "$DB" <<SQL
+BEGIN;
 UPDATE approval_specs SET merge_status='merged' WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';
 UPDATE worktrees SET status='merged', updated_at=datetime('now') WHERE name='$WORKTREE' AND user_id='$AIRL_USER';
 UPDATE issue_queue SET status='completed', updated_at=datetime('now') WHERE issue_ref='$ISSUE_REF' AND user_id='$AIRL_USER';
 UPDATE agents SET status='idle', updated_at=datetime('now') WHERE identity='$WORKER_ID' AND user_id='$AIRL_USER';
+COMMIT;
 SQL
 
 # Read bump_type from the approval spec artifact
