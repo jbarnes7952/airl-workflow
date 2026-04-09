@@ -78,8 +78,8 @@ for attempt in $(seq 1 $MAX_ATTEMPTS); do
     WORKER_ID="worker:${PROJECT_LOWER}:${AIRL_USER}:${AIRL_ARCH}:01"
     REPO_PATH="$HOME/repos/$PROJECT"
 
-    # Verify g3 available for non-core projects
-    if [[ "$PROJECT" != "AIRL" && "$PROJECT" != "AIRLOS" ]]; then
+    # Verify g3 available for non-AIRLOS projects
+    if [[ "$PROJECT" != "AIRLOS" ]]; then
         if ! bash "$SCRIPT_DIR/verify-g3.sh" "$WORKER_ID" "$PROJECT" >/dev/null 2>&1; then
             echo "SKIP: g3-${AIRL_ARCH} not available for $PROJECT, skipping" >&2
             continue
