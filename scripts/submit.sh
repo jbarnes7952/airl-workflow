@@ -9,6 +9,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(dirname "$SCRIPT_DIR")"
 DB="$ROOT_DIR/db/workflow.db"
+source "$SCRIPT_DIR/lib/user.sh"
 
 if [[ $# -lt 5 ]]; then
     echo "Usage: submit.sh <worker-id> <issue-ref> <summary> <test-results> <bump-type> [g3-verified]"
@@ -34,8 +35,8 @@ case "$BUMP_TYPE" in
     *) echo "Error: Invalid bump-type '$BUMP_TYPE'. Must be: patch, minor, or major"; exit 1 ;;
 esac
 
-# Validate Worker exists and is active
-WORKER_STATUS=$(sqlite3 "$DB" "SELECT status FROM agents WHERE identity='$WORKER_ID';")
+# Validate Worker exists and is active (scoped to this user)
+WORKER_STATUS=$(sqlite3 "$DB" "SELECT status FROM agents WHERE identity='$WORKER_ID' AND user_id='$AIRL_USER';")
 if [[ -z "$WORKER_STATUS" ]]; then
     echo "Error: Worker '$WORKER_ID' not found."
     exit 1
@@ -46,27 +47,26 @@ if [[ "$WORKER_STATUS" != "active" ]]; then
 fi
 
 # Validate issue is assigned to this Worker
-ASSIGNED=$(sqlite3 "$DB" "SELECT assigned_to FROM issue_queue WHERE issue_ref='$ISSUE_REF';")
+ASSIGNED=$(sqlite3 "$DB" "SELECT assigned_to FROM issue_queue WHERE issue_ref='$ISSUE_REF' AND user_id='$AIRL_USER';")
 if [[ "$ASSIGNED" != "$WORKER_ID" ]]; then
     echo "Error: Issue '$ISSUE_REF' is not assigned to '$WORKER_ID' (assigned to: $ASSIGNED)."
     exit 1
 fi
 
 # Get issue and worktree details
-PROJECT=$(sqlite3 "$DB" "SELECT project FROM issue_queue WHERE issue_ref='$ISSUE_REF';")
-REPO=$(sqlite3 "$DB" "SELECT repo FROM worktrees WHERE issue_ref='$ISSUE_REF' AND worker_id='$WORKER_ID';")
-WORKTREE=$(sqlite3 "$DB" "SELECT name FROM worktrees WHERE issue_ref='$ISSUE_REF' AND worker_id='$WORKER_ID';")
+PROJECT=$(sqlite3 "$DB" "SELECT project FROM issue_queue WHERE issue_ref='$ISSUE_REF' AND user_id='$AIRL_USER';")
+REPO=$(sqlite3 "$DB" "SELECT repo FROM worktrees WHERE issue_ref='$ISSUE_REF' AND worker_id='$WORKER_ID' AND user_id='$AIRL_USER';")
+WORKTREE=$(sqlite3 "$DB" "SELECT name FROM worktrees WHERE issue_ref='$ISSUE_REF' AND worker_id='$WORKER_ID' AND user_id='$AIRL_USER';")
 
 # Mark worktree as submitted
-sqlite3 "$DB" "UPDATE worktrees SET status='submitted', updated_at=datetime('now') WHERE name='$WORKTREE';"
+sqlite3 "$DB" "UPDATE worktrees SET status='submitted', updated_at=datetime('now') WHERE name='$WORKTREE' AND user_id='$AIRL_USER';"
 
-# Generate submission ID for tracking through the review pipeline
+# Generate submission ID using DB sequence (no race conditions)
 YEAR=$(date +%Y)
 SUB_DIR="$ROOT_DIR/artifacts/submissions"
 mkdir -p "$SUB_DIR"
-EXISTING=$(find "$SUB_DIR" -maxdepth 1 -name "SUB-${YEAR}-*.md" 2>/dev/null | wc -l)
-NEXT_ID=$((EXISTING + 1))
-SUBMISSION_ID=$(printf "SUB-%s-%03d" "$YEAR" "$NEXT_ID")
+NEXT_ID=$(sqlite3 "$DB" "UPDATE id_sequences SET next_value=next_value+1 WHERE sequence_name='SUB' AND user_id='$AIRL_USER' RETURNING next_value;")
+SUBMISSION_ID=$(printf "SUB-%s-%s-%03d" "$AIRL_USER" "$YEAR" "$NEXT_ID")
 
 # Handle g3_verified
 if [[ -z "$G3_VERIFIED" ]]; then

@@ -32,6 +32,9 @@ case "${1:-}" in
     ;;
 esac
 
+# Resolve user identity
+export AIRL_USER="${AIRL_USER:-$(whoami)}"
+
 # Initialize database if needed
 if [[ ! -f "$SCRIPT_DIR/db/workflow.db" ]]; then
   echo "Initializing workflow database..."
@@ -41,9 +44,10 @@ fi
 echo "Launching AIRL Director..."
 echo "  Agent definition: agents/director.md"
 echo "  Database: db/workflow.db"
+echo "  User: $AIRL_USER"
 echo ""
 
 exec claude --permission-mode auto \
   --allowedTools "Bash(*) Edit Read Write Glob Grep Agent" \
   --append-system-prompt-file "$SCRIPT_DIR/agents/director.md" \
-  --name "director:workflow:01"
+  --name "director:workflow:${AIRL_USER}"

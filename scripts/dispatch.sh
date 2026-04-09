@@ -9,6 +9,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(dirname "$SCRIPT_DIR")"
 DB="$ROOT_DIR/db/workflow.db"
+source "$SCRIPT_DIR/lib/user.sh"
 
 if [[ $# -lt 3 ]]; then
     echo "Usage: dispatch.sh <project> <issue-ref> <title> [priority]"
@@ -66,44 +67,44 @@ if [[ -n "$ORPHANED" ]]; then
     exit 1
 fi
 
-# Check for existing active Worker on this project
-ACTIVE=$(sqlite3 "$DB" "SELECT identity FROM agents WHERE project='$PROJECT' AND role='worker' AND status='active' LIMIT 1;")
+# Check for existing active Worker on this project (per-user)
+ACTIVE=$(sqlite3 "$DB" "SELECT identity FROM agents WHERE project='$PROJECT' AND role='worker' AND status='active' AND user_id='$AIRL_USER' LIMIT 1;")
 if [[ -n "$ACTIVE" ]]; then
     echo "Error: Worker '$ACTIVE' is already active for project '$PROJECT'."
     echo "Queue the issue and wait, or check if the Worker is blocked."
     # Still add to queue but don't assign
-    sqlite3 "$DB" "INSERT INTO issue_queue (project, issue_ref, title, priority) VALUES ('$PROJECT', '$ISSUE_REF', '$TITLE', $PRIORITY);"
+    sqlite3 "$DB" "INSERT INTO issue_queue (project, issue_ref, user_id, title, priority) VALUES ('$PROJECT', '$ISSUE_REF', '$AIRL_USER', '$TITLE', $PRIORITY);"
     echo "Issue '$ISSUE_REF' queued (not assigned — active Worker exists)."
     exit 0
 fi
 
 # Determine Worker identity
 INSTANCE="01"
-WORKER_ID="worker:${PROJECT,,}:$INSTANCE"
+WORKER_ID="worker:${PROJECT,,}:${AIRL_USER}:$INSTANCE"
 
 # Ensure Worker agent exists in the registry
-sqlite3 "$DB" "INSERT OR IGNORE INTO agents (identity, role, project) VALUES ('$WORKER_ID', 'worker', '$PROJECT');"
+sqlite3 "$DB" "INSERT OR IGNORE INTO agents (identity, role, project, user_id) VALUES ('$WORKER_ID', 'worker', '$PROJECT', '$AIRL_USER');"
 
 # Verify g3 compiler for non-AIRL projects (§2.1 three-layer enforcement, layer 1)
 bash "$SCRIPT_DIR/verify-g3.sh" "$WORKER_ID" "$PROJECT"
 
 # Create the issue in the queue (or assign if already queued by intake.sh)
-EXISTING_ISSUE=$(sqlite3 "$DB" "SELECT issue_ref FROM issue_queue WHERE issue_ref='$ISSUE_REF';")
+EXISTING_ISSUE=$(sqlite3 "$DB" "SELECT issue_ref FROM issue_queue WHERE issue_ref='$ISSUE_REF' AND user_id='$AIRL_USER';")
 if [[ -n "$EXISTING_ISSUE" ]]; then
-    sqlite3 "$DB" "UPDATE issue_queue SET status='assigned', assigned_to='$WORKER_ID', updated_at=datetime('now') WHERE issue_ref='$ISSUE_REF';"
+    sqlite3 "$DB" "UPDATE issue_queue SET status='assigned', assigned_to='$WORKER_ID', updated_at=datetime('now') WHERE issue_ref='$ISSUE_REF' AND user_id='$AIRL_USER';"
 else
-    sqlite3 "$DB" "INSERT INTO issue_queue (project, issue_ref, title, priority, status, assigned_to) VALUES ('$PROJECT', '$ISSUE_REF', '$TITLE', $PRIORITY, 'assigned', '$WORKER_ID');"
+    sqlite3 "$DB" "INSERT INTO issue_queue (project, issue_ref, user_id, title, priority, status, assigned_to) VALUES ('$PROJECT', '$ISSUE_REF', '$AIRL_USER', '$TITLE', $PRIORITY, 'assigned', '$WORKER_ID');"
 fi
 
 # Activate the Worker
-sqlite3 "$DB" "UPDATE agents SET status='active', updated_at=datetime('now') WHERE identity='$WORKER_ID';"
+sqlite3 "$DB" "UPDATE agents SET status='active', updated_at=datetime('now') WHERE identity='$WORKER_ID' AND user_id='$AIRL_USER';"
 
 # Repo path uses convention: ~/repos/$PROJECT (validated above)
 REPO_PATH="~/repos/$PROJECT"
 
-# Create worktree record
-WORKTREE_NAME="$WORKER_ID/$ISSUE_REF"
-sqlite3 "$DB" "INSERT INTO worktrees (name, repo, issue_ref, worker_id) VALUES ('$WORKTREE_NAME', '$REPO_PATH', '$ISSUE_REF', '$WORKER_ID');"
+# Create worktree record (user-namespaced name)
+WORKTREE_NAME="${AIRL_USER}:worker:${PROJECT,,}:${INSTANCE}/${ISSUE_REF}"
+sqlite3 "$DB" "INSERT INTO worktrees (name, user_id, repo, issue_ref, worker_id) VALUES ('$WORKTREE_NAME', '$AIRL_USER', '$REPO_PATH', '$ISSUE_REF', '$WORKER_ID');"
 
 bash "$SCRIPT_DIR/audit-log.sh" "supervisor:workflow:01" "dispatch" "$ISSUE_REF" "Dispatched to $WORKER_ID ($PROJECT, priority $PRIORITY)"
 

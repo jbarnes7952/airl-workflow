@@ -8,6 +8,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(dirname "$SCRIPT_DIR")"
 DB="$ROOT_DIR/db/workflow.db"
+source "$SCRIPT_DIR/lib/user.sh"
 
 if [[ $# -lt 2 ]]; then
     echo "Usage: approve.sh <submission-id> <critic-status> [approver-notes]"
@@ -56,17 +57,17 @@ else
     G3_CLAUSE="0"
 fi
 
-# Generate Approval Spec ID
+# Generate Approval Spec ID using DB sequence (no race conditions)
 YEAR=$(date +%Y)
-NEXT_ID=$(sqlite3 "$DB" "SELECT COALESCE(MAX(CAST(SUBSTR(spec_id, 14) AS INTEGER)), 0) + 1 FROM approval_specs WHERE spec_id LIKE 'APPROVE-$YEAR-%';")
-SPEC_ID=$(printf "APPROVE-%s-%03d" "$YEAR" "$NEXT_ID")
+NEXT_ID=$(sqlite3 "$DB" "UPDATE id_sequences SET next_value=next_value+1 WHERE sequence_name='APPROVE' AND user_id='$AIRL_USER' RETURNING next_value;")
+SPEC_ID=$(printf "APPROVE-%s-%s-%03d" "$AIRL_USER" "$YEAR" "$NEXT_ID")
 
 # Escape single quotes for SQLite (double them)
 SUMMARY_SQL="${SUMMARY//\'/\'\'}"
 TEST_RESULTS_SQL="${TEST_RESULTS//\'/\'\'}"
 
 # Insert Approval Spec into database
-sqlite3 "$DB" "INSERT INTO approval_specs (spec_id, project, repo, worker_id, issue_ref, worktree, summary, test_results, g3_verified, critic_status, merge_status) VALUES ('$SPEC_ID', '$PROJECT', '$REPO', '$WORKER_ID', '$ISSUE_REF', '$WORKTREE', '$SUMMARY_SQL', '$TEST_RESULTS_SQL', $G3_CLAUSE, '$CRITIC_STATUS', 'pending');"
+sqlite3 "$DB" "INSERT INTO approval_specs (spec_id, project, repo, worker_id, issue_ref, worktree, summary, test_results, g3_verified, critic_status, merge_status, user_id) VALUES ('$SPEC_ID', '$PROJECT', '$REPO', '$WORKER_ID', '$ISSUE_REF', '$WORKTREE', '$SUMMARY_SQL', '$TEST_RESULTS_SQL', $G3_CLAUSE, '$CRITIC_STATUS', 'pending', '$AIRL_USER');"
 
 # Read Critic notes if review exists
 REVIEW_PATH="$ROOT_DIR/artifacts/reviews/$SUBMISSION_ID-review.md"

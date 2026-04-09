@@ -9,6 +9,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(dirname "$SCRIPT_DIR")"
 DB="$ROOT_DIR/db/workflow.db"
+source "$SCRIPT_DIR/lib/user.sh"
 
 if [[ $# -lt 3 ]]; then
     echo "Usage: audit-log.sh <actor> <action> <target> [detail]"
@@ -19,7 +20,7 @@ if [[ $# -lt 3 ]]; then
     exit 1
 fi
 
-ACTOR="$1"
+ACTOR="${1}@${AIRL_USER}"
 ACTION="$2"
 TARGET="$3"
 DETAIL="${4:-}"

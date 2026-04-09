@@ -13,6 +13,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(dirname "$SCRIPT_DIR")"
 DB="$ROOT_DIR/db/workflow.db"
+source "$SCRIPT_DIR/lib/user.sh"
 
 PROJECT=""
 PRIORITY=""
@@ -56,13 +57,12 @@ else
     SPEC_SOURCE="(inline)"
 fi
 
-# Generate spec ID
+# Generate spec ID using DB sequence (no race conditions)
 YEAR=$(date +%Y)
 SPEC_DIR="$ROOT_DIR/artifacts/specs"
 mkdir -p "$SPEC_DIR"
-EXISTING=$(find "$SPEC_DIR" -maxdepth 1 -name "SPEC-${YEAR}-*.md" 2>/dev/null | wc -l)
-NEXT_ID=$((EXISTING + 1))
-SPEC_ID=$(printf "SPEC-%s-%03d" "$YEAR" "$NEXT_ID")
+NEXT_ID=$(sqlite3 "$DB" "UPDATE id_sequences SET next_value=next_value+1 WHERE sequence_name='SPEC' AND user_id='$AIRL_USER' RETURNING next_value;")
+SPEC_ID=$(printf "SPEC-%s-%s-%03d" "$AIRL_USER" "$YEAR" "$NEXT_ID")
 
 # Write spec artifact
 cat > "$SPEC_DIR/$SPEC_ID.md" << EOF
@@ -96,8 +96,8 @@ EOF
 CREATED_ISSUES=""
 if [[ ${#ISSUES[@]} -gt 0 && -n "$PROJECT" ]]; then
     for issue_title in "${ISSUES[@]}"; do
-        # Generate issue ref from spec ID
-        ISSUE_NUM=$(sqlite3 "$DB" "SELECT COALESCE(MAX(CAST(SUBSTR(issue_ref, 7) AS INTEGER)), 0) + 1 FROM issue_queue;")
+        # Generate issue ref from spec ID (per-user to avoid cross-user collisions)
+        ISSUE_NUM=$(sqlite3 "$DB" "SELECT COALESCE(MAX(CAST(SUBSTR(issue_ref, 7) AS INTEGER)), 0) + 1 FROM issue_queue WHERE user_id='$AIRL_USER';")
         ISSUE_REF=$(printf "issue-%03d" "$ISSUE_NUM")
 
         # Determine priority
@@ -109,7 +109,7 @@ if [[ ${#ISSUES[@]} -gt 0 && -n "$PROJECT" ]]; then
             P=50
         fi
 
-        sqlite3 "$DB" "INSERT INTO issue_queue (project, issue_ref, title, priority) VALUES ('$PROJECT', '$ISSUE_REF', '$issue_title', $P);"
+        sqlite3 "$DB" "INSERT INTO issue_queue (project, issue_ref, user_id, title, priority) VALUES ('$PROJECT', '$ISSUE_REF', '$AIRL_USER', '$issue_title', $P);"
         CREATED_ISSUES="$CREATED_ISSUES\n  - $ISSUE_REF: $issue_title (priority $P)"
     done
 fi

@@ -9,6 +9,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(dirname "$SCRIPT_DIR")"
 DB="$ROOT_DIR/db/workflow.db"
+source "$SCRIPT_DIR/lib/user.sh"
 
 if [[ $# -lt 5 ]]; then
     echo "Usage: req-spec.sh <worker-id> <target-repo> <reason> <proposed-change> <testing> [priority] [--block]"
@@ -65,16 +66,15 @@ fi
 
 TARGET_PATH="repos/$TARGET_REPO"
 
-# Generate Requirement Spec ID
+# Generate Requirement Spec ID using DB sequence (no race conditions)
 YEAR=$(date +%Y)
 SPEC_DIR="$ROOT_DIR/artifacts/req-specs"
 mkdir -p "$SPEC_DIR"
-EXISTING=$(find "$SPEC_DIR" -maxdepth 1 -name "REQ-${YEAR}-*.md" 2>/dev/null | wc -l)
-NEXT_ID=$((EXISTING + 1))
-SPEC_ID=$(printf "REQ-%s-%03d" "$YEAR" "$NEXT_ID")
+NEXT_ID=$(sqlite3 "$DB" "UPDATE id_sequences SET next_value=next_value+1 WHERE sequence_name='REQ' AND user_id='$AIRL_USER' RETURNING next_value;")
+SPEC_ID=$(printf "REQ-%s-%s-%03d" "$AIRL_USER" "$YEAR" "$NEXT_ID")
 
 # Insert into database
-sqlite3 "$DB" "INSERT INTO req_specs (spec_id, requesting_agent, source_repo, target_repo, reason, proposed_change, priority, artifact_path) VALUES ('$SPEC_ID', '$WORKER_ID', '$SOURCE_REPO', '$TARGET_PATH', '$REASON', '$PROPOSED_CHANGE', '$PRIORITY', '$SPEC_DIR/$SPEC_ID.md');"
+sqlite3 "$DB" "INSERT INTO req_specs (spec_id, requesting_agent, source_repo, target_repo, reason, proposed_change, priority, artifact_path, user_id) VALUES ('$SPEC_ID', '$WORKER_ID', '$SOURCE_REPO', '$TARGET_PATH', '$REASON', '$PROPOSED_CHANGE', '$PRIORITY', '$SPEC_DIR/$SPEC_ID.md', '$AIRL_USER');"
 
 # Block the Worker if requested
 if [[ -n "$BLOCK_FLAG" ]]; then

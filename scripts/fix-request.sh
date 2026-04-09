@@ -9,6 +9,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(dirname "$SCRIPT_DIR")"
 DB="$ROOT_DIR/db/workflow.db"
+source "$SCRIPT_DIR/lib/user.sh"
 
 if [[ $# -lt 2 ]]; then
     echo "Usage: fix-request.sh <submission-id> <items>"
@@ -81,7 +82,7 @@ sed -i "s/- \[ \] Decision: _(pending)_/- [x] Decision: FIX REQUEST ($REQUEST_ID
 bash "$SCRIPT_DIR/audit-log.sh" "approver:workflow:01" "fix-request" "$REQUEST_ID" "Fix request for $WORKER_ID on $ISSUE_REF"
 
 # Reset worktree status back to active so Worker can continue
-sqlite3 "$DB" "UPDATE worktrees SET status='active', updated_at=datetime('now') WHERE name='$WORKTREE';"
+sqlite3 "$DB" "UPDATE worktrees SET status='active', updated_at=datetime('now') WHERE name='$WORKTREE' AND user_id='$AIRL_USER';"
 
 echo "=== Fix Request Issued ==="
 echo "Request ID:  $REQUEST_ID"

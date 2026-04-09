@@ -4,46 +4,52 @@
 PRAGMA journal_mode=WAL;
 PRAGMA foreign_keys=ON;
 
--- Agent identities: role:project:instance
+-- Agent identities: role:project:user:instance
 CREATE TABLE IF NOT EXISTS agents (
-    identity    TEXT PRIMARY KEY,
+    identity    TEXT NOT NULL,
+    user_id     TEXT NOT NULL DEFAULT 'default',
     role        TEXT NOT NULL CHECK (role IN ('supervisor','worker','approver','critic','merger')),
     project     TEXT,
     status      TEXT NOT NULL DEFAULT 'idle' CHECK (status IN ('idle','active','blocked')),
     created_at  TEXT NOT NULL DEFAULT (datetime('now')),
-    updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
+    updated_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (identity, user_id)
 );
 
 -- Issue queue (§6: issue_queue)
 CREATE TABLE IF NOT EXISTS issue_queue (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     project     TEXT NOT NULL,
-    issue_ref   TEXT NOT NULL UNIQUE,
+    issue_ref   TEXT NOT NULL,
+    user_id     TEXT NOT NULL DEFAULT 'default',
     title       TEXT NOT NULL,
     priority    INTEGER NOT NULL DEFAULT 50,
     status      TEXT NOT NULL DEFAULT 'queued'
         CHECK (status IN ('queued','assigned','completed','cancelled')),
-    assigned_to TEXT REFERENCES agents(identity),
+    assigned_to TEXT,
     created_at  TEXT NOT NULL DEFAULT (datetime('now')),
-    updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
+    updated_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (issue_ref, user_id)
 );
 
 -- Worktree tracking (§6: worktrees)
 CREATE TABLE IF NOT EXISTS worktrees (
-    name        TEXT PRIMARY KEY,
+    name        TEXT NOT NULL,
+    user_id     TEXT NOT NULL DEFAULT 'default',
     repo        TEXT NOT NULL,
-    issue_ref   TEXT NOT NULL REFERENCES issue_queue(issue_ref),
-    worker_id   TEXT NOT NULL REFERENCES agents(identity),
+    issue_ref   TEXT NOT NULL,
+    worker_id   TEXT NOT NULL,
     status      TEXT NOT NULL DEFAULT 'active'
         CHECK (status IN ('active','submitted','merged','abandoned')),
     created_at  TEXT NOT NULL DEFAULT (datetime('now')),
-    updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
+    updated_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (name, user_id)
 );
 
 -- Requirement Specs (§6: pending_req_specs)
 CREATE TABLE IF NOT EXISTS req_specs (
     spec_id     TEXT PRIMARY KEY,
-    requesting_agent TEXT NOT NULL REFERENCES agents(identity),
+    requesting_agent TEXT NOT NULL,
     source_repo TEXT NOT NULL,
     target_repo TEXT NOT NULL,
     reason      TEXT NOT NULL,
@@ -53,13 +59,14 @@ CREATE TABLE IF NOT EXISTS req_specs (
     status      TEXT NOT NULL DEFAULT 'pending_review'
         CHECK (status IN ('pending_review','approved','dispatched','completed','rejected')),
     artifact_path TEXT,
+    user_id     TEXT NOT NULL DEFAULT 'default',
     created_at  TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
 -- Blocked workers (§6: blocked_workers)
 CREATE TABLE IF NOT EXISTS blocked_workers (
-    worker_id   TEXT NOT NULL REFERENCES agents(identity),
+    worker_id   TEXT NOT NULL,
     req_spec_id TEXT NOT NULL REFERENCES req_specs(spec_id),
     resolved    INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (worker_id, req_spec_id)
@@ -70,9 +77,9 @@ CREATE TABLE IF NOT EXISTS approval_specs (
     spec_id     TEXT PRIMARY KEY,
     project     TEXT NOT NULL,
     repo        TEXT NOT NULL,
-    worker_id   TEXT NOT NULL REFERENCES agents(identity),
+    worker_id   TEXT NOT NULL,
     issue_ref   TEXT NOT NULL,
-    worktree    TEXT NOT NULL REFERENCES worktrees(name),
+    worktree    TEXT NOT NULL,
     summary     TEXT NOT NULL,
     test_results TEXT NOT NULL,
     g3_verified INTEGER,
@@ -81,6 +88,7 @@ CREATE TABLE IF NOT EXISTS approval_specs (
     merge_status TEXT NOT NULL DEFAULT 'pending'
         CHECK (merge_status IN ('pending','merged','failed')),
     artifact_path TEXT,
+    user_id     TEXT NOT NULL DEFAULT 'default',
     created_at  TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -98,6 +106,7 @@ CREATE TABLE IF NOT EXISTS escalations (
     resolution_status TEXT NOT NULL DEFAULT 'open'
         CHECK (resolution_status IN ('open','resolved','cancelled')),
     artifact_path TEXT,
+    user_id     TEXT NOT NULL DEFAULT 'default',
     created_at  TEXT NOT NULL DEFAULT (datetime('now')),
     resolved_at TEXT
 );
@@ -105,7 +114,7 @@ CREATE TABLE IF NOT EXISTS escalations (
 -- Compiler compliance checks (§6: compiler_checks)
 CREATE TABLE IF NOT EXISTS compiler_checks (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    worker_id   TEXT NOT NULL REFERENCES agents(identity),
+    worker_id   TEXT NOT NULL,
     project     TEXT NOT NULL,
     verified    INTEGER NOT NULL,
     checked_at  TEXT NOT NULL DEFAULT (datetime('now'))
@@ -143,12 +152,20 @@ CREATE TABLE IF NOT EXISTS version_history (
     bumped_at   TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
--- Seed the non-project agents
-INSERT OR IGNORE INTO agents (identity, role, project) VALUES
-    ('supervisor:workflow:01', 'supervisor', NULL),
-    ('approver:workflow:01', 'approver', NULL),
-    ('critic:workflow:01', 'critic', NULL),
-    ('merger:workflow:01', 'merger', NULL);
+-- DB sequences: replace file-based ID generation (eliminates race conditions)
+CREATE TABLE IF NOT EXISTS id_sequences (
+    sequence_name TEXT NOT NULL,
+    user_id       TEXT NOT NULL DEFAULT 'default',
+    next_value    INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (sequence_name, user_id)
+);
+
+-- Seed the non-project agents (global/shared roles, not per-user)
+INSERT OR IGNORE INTO agents (identity, user_id, role, project) VALUES
+    ('supervisor:workflow:01', 'default', 'supervisor', NULL),
+    ('approver:workflow:01',   'default', 'approver',   NULL),
+    ('critic:workflow:01',     'default', 'critic',     NULL),
+    ('merger:workflow:01',     'default', 'merger',     NULL);
 
 -- Seed initial project versions
 INSERT OR IGNORE INTO project_versions (project) VALUES

@@ -10,6 +10,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(dirname "$SCRIPT_DIR")"
 DB="$ROOT_DIR/db/workflow.db"
+source "$SCRIPT_DIR/lib/user.sh"
 
 if [[ $# -lt 2 ]]; then
     echo "Usage: escalate.sh <submission-id> <reason> [critic-category] [recommended-action]"
@@ -64,13 +65,12 @@ WORKER_ID=$(grep '| worker_id' "$ARTIFACT_PATH" | awk -F'|' '{print $3}' | xargs
 ISSUE_REF=$(grep '| issue_ref' "$ARTIFACT_PATH" | awk -F'|' '{print $3}' | xargs)
 SUB_TYPE=$(grep '| submission_type' "$ARTIFACT_PATH" | awk -F'|' '{print $3}' | xargs)
 
-# Generate Escalation Report ID
+# Generate Escalation Report ID using DB sequence (no race conditions)
 YEAR=$(date +%Y)
 ESC_DIR="$ROOT_DIR/artifacts/escalations"
 mkdir -p "$ESC_DIR"
-EXISTING=$(find "$ESC_DIR" -maxdepth 1 -name "ESC-${YEAR}-*.md" 2>/dev/null | wc -l)
-NEXT_ID=$((EXISTING + 1))
-REPORT_ID=$(printf "ESC-%s-%03d" "$YEAR" "$NEXT_ID")
+NEXT_ID=$(sqlite3 "$DB" "UPDATE id_sequences SET next_value=next_value+1 WHERE sequence_name='ESC' AND user_id='$AIRL_USER' RETURNING next_value;")
+REPORT_ID=$(printf "ESC-%s-%s-%03d" "$AIRL_USER" "$YEAR" "$NEXT_ID")
 
 # Read Critic output if available
 REVIEW_PATH="$ROOT_DIR/artifacts/reviews/$SUBMISSION_ID-review.md"
@@ -80,7 +80,7 @@ if [[ -f "$REVIEW_PATH" ]]; then
 fi
 
 # Insert escalation into database
-sqlite3 "$DB" "INSERT INTO escalations (report_id, submission_type, worker_id, issue_ref, reason, critic_category, recommended_action, artifact_path) VALUES ('$REPORT_ID', '$SUB_TYPE', '$WORKER_ID', '$ISSUE_REF', '$REASON', $(if [[ -n "$CRITIC_CATEGORY" ]]; then echo "'$CRITIC_CATEGORY'"; else echo "NULL"; fi), '$RECOMMENDED_ACTION', '$ESC_DIR/$REPORT_ID.md');"
+sqlite3 "$DB" "INSERT INTO escalations (report_id, submission_type, worker_id, issue_ref, reason, critic_category, recommended_action, artifact_path, user_id) VALUES ('$REPORT_ID', '$SUB_TYPE', '$WORKER_ID', '$ISSUE_REF', '$REASON', $(if [[ -n "$CRITIC_CATEGORY" ]]; then echo "'$CRITIC_CATEGORY'"; else echo "NULL"; fi), '$RECOMMENDED_ACTION', '$ESC_DIR/$REPORT_ID.md', '$AIRL_USER');"
 
 # Write Escalation Report artifact
 cat > "$ESC_DIR/$REPORT_ID.md" << EOF

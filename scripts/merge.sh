@@ -8,6 +8,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(dirname "$SCRIPT_DIR")"
 DB="$ROOT_DIR/db/workflow.db"
+source "$SCRIPT_DIR/lib/user.sh"
 
 if [[ $# -lt 1 ]]; then
     echo "Usage: merge.sh <approval-spec-id> [--failed]"
@@ -18,23 +19,23 @@ SPEC_ID="$1"
 FAILED="${2:-}"
 
 # Validate Approval Spec exists and is pending
-SPEC_ROW=$(sqlite3 "$DB" "SELECT spec_id, project, repo, worker_id, issue_ref, worktree, merge_status FROM approval_specs WHERE spec_id='$SPEC_ID';" 2>/dev/null)
+SPEC_ROW=$(sqlite3 "$DB" "SELECT spec_id, project, repo, worker_id, issue_ref, worktree, merge_status FROM approval_specs WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';" 2>/dev/null)
 if [[ -z "$SPEC_ROW" ]]; then
     echo "Error: Approval Spec '$SPEC_ID' not found."
     exit 1
 fi
 
-MERGE_STATUS=$(sqlite3 "$DB" "SELECT merge_status FROM approval_specs WHERE spec_id='$SPEC_ID';")
+MERGE_STATUS=$(sqlite3 "$DB" "SELECT merge_status FROM approval_specs WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';")
 if [[ "$MERGE_STATUS" != "pending" ]]; then
     echo "Error: Approval Spec '$SPEC_ID' is not pending (status: $MERGE_STATUS)."
     exit 1
 fi
 
-PROJECT=$(sqlite3 "$DB" "SELECT project FROM approval_specs WHERE spec_id='$SPEC_ID';")
-REPO=$(sqlite3 "$DB" "SELECT repo FROM approval_specs WHERE spec_id='$SPEC_ID';")
-WORKER_ID=$(sqlite3 "$DB" "SELECT worker_id FROM approval_specs WHERE spec_id='$SPEC_ID';")
-ISSUE_REF=$(sqlite3 "$DB" "SELECT issue_ref FROM approval_specs WHERE spec_id='$SPEC_ID';")
-WORKTREE=$(sqlite3 "$DB" "SELECT worktree FROM approval_specs WHERE spec_id='$SPEC_ID';")
+PROJECT=$(sqlite3 "$DB" "SELECT project FROM approval_specs WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';")
+REPO=$(sqlite3 "$DB" "SELECT repo FROM approval_specs WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';")
+WORKER_ID=$(sqlite3 "$DB" "SELECT worker_id FROM approval_specs WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';")
+ISSUE_REF=$(sqlite3 "$DB" "SELECT issue_ref FROM approval_specs WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';")
+WORKTREE=$(sqlite3 "$DB" "SELECT worktree FROM approval_specs WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';")
 
 if [[ "$FAILED" == "--failed" ]]; then
     # Record failure
@@ -65,10 +66,10 @@ echo ""
 
 # Update state: merge successful
 sqlite3 "$DB" <<SQL
-UPDATE approval_specs SET merge_status='merged' WHERE spec_id='$SPEC_ID';
-UPDATE worktrees SET status='merged', updated_at=datetime('now') WHERE name='$WORKTREE';
-UPDATE issue_queue SET status='completed', updated_at=datetime('now') WHERE issue_ref='$ISSUE_REF';
-UPDATE agents SET status='idle', updated_at=datetime('now') WHERE identity='$WORKER_ID';
+UPDATE approval_specs SET merge_status='merged' WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';
+UPDATE worktrees SET status='merged', updated_at=datetime('now') WHERE name='$WORKTREE' AND user_id='$AIRL_USER';
+UPDATE issue_queue SET status='completed', updated_at=datetime('now') WHERE issue_ref='$ISSUE_REF' AND user_id='$AIRL_USER';
+UPDATE agents SET status='idle', updated_at=datetime('now') WHERE identity='$WORKER_ID' AND user_id='$AIRL_USER';
 SQL
 
 # Read bump_type from the approval spec artifact

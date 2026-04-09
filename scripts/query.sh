@@ -1,15 +1,36 @@
 #!/usr/bin/env bash
 # Query workflow state
-# Usage: query.sh <command> [args...]
+# Usage: query.sh <command> [args...] [--all-users]
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(dirname "$SCRIPT_DIR")"
 DB="$ROOT_DIR/db/workflow.db"
+source "$SCRIPT_DIR/lib/user.sh"
 
 if [[ ! -f "$DB" ]]; then
     echo "Error: Database not found at $DB. Run init-db.sh first."
     exit 1
+fi
+
+# Check for --all-users flag anywhere in args
+ALL_USERS=false
+FILTERED_ARGS=()
+for arg in "$@"; do
+    if [[ "$arg" == "--all-users" ]]; then
+        ALL_USERS=true
+    else
+        FILTERED_ARGS+=("$arg")
+    fi
+done
+set -- "${FILTERED_ARGS[@]+"${FILTERED_ARGS[@]}"}"
+
+# User filter clause — empty when --all-users
+USER_FILTER="AND user_id='$AIRL_USER'"
+USER_LABEL="(user: $AIRL_USER)"
+if [[ "$ALL_USERS" == "true" ]]; then
+    USER_FILTER=""
+    USER_LABEL="(all users)"
 fi
 
 COMMAND="${1:-help}"
@@ -17,37 +38,37 @@ shift || true
 
 case "$COMMAND" in
     active-workers)
-        echo "=== Active Workers ==="
+        echo "=== Active Workers $USER_LABEL ==="
         sqlite3 -header -column "$DB" \
-            "SELECT identity, project, status, updated_at FROM agents WHERE role='worker' AND status IN ('active','blocked');"
+            "SELECT identity, project, user_id, status, updated_at FROM agents WHERE role='worker' AND status IN ('active','blocked') $USER_FILTER;"
         ;;
 
     issue-queue)
         PROJECT="${1:-}"
-        echo "=== Issue Queue ==="
+        echo "=== Issue Queue $USER_LABEL ==="
         if [[ -n "$PROJECT" ]]; then
             sqlite3 -header -column "$DB" \
-                "SELECT issue_ref, project, title, priority, status, assigned_to FROM issue_queue WHERE project='$PROJECT' ORDER BY priority, id;"
+                "SELECT issue_ref, project, user_id, title, priority, status, assigned_to FROM issue_queue WHERE project='$PROJECT' $USER_FILTER ORDER BY priority, id;"
         else
             sqlite3 -header -column "$DB" \
-                "SELECT issue_ref, project, title, priority, status, assigned_to FROM issue_queue ORDER BY priority, id;"
+                "SELECT issue_ref, project, user_id, title, priority, status, assigned_to FROM issue_queue WHERE 1=1 $USER_FILTER ORDER BY priority, id;"
         fi
         ;;
 
     worktrees)
         STATUS="${1:-}"
-        echo "=== Worktrees ==="
+        echo "=== Worktrees $USER_LABEL ==="
         if [[ -n "$STATUS" ]]; then
             sqlite3 -header -column "$DB" \
-                "SELECT name, repo, issue_ref, worker_id, status FROM worktrees WHERE status='$STATUS';"
+                "SELECT name, user_id, repo, issue_ref, worker_id, status FROM worktrees WHERE status='$STATUS' $USER_FILTER;"
         else
             sqlite3 -header -column "$DB" \
-                "SELECT name, repo, issue_ref, worker_id, status FROM worktrees;"
+                "SELECT name, user_id, repo, issue_ref, worker_id, status FROM worktrees WHERE 1=1 $USER_FILTER;"
         fi
         ;;
 
     blocked)
-        echo "=== Blocked Workers ==="
+        echo "=== Blocked Workers $USER_LABEL ==="
         sqlite3 -header -column "$DB" \
             "SELECT bw.worker_id, bw.req_spec_id, rs.target_repo, rs.status AS spec_status
              FROM blocked_workers bw
@@ -57,26 +78,26 @@ case "$COMMAND" in
 
     approvals)
         STATUS="${1:-}"
-        echo "=== Approval Specs ==="
+        echo "=== Approval Specs $USER_LABEL ==="
         if [[ -n "$STATUS" ]]; then
             sqlite3 -header -column "$DB" \
-                "SELECT spec_id, project, issue_ref, worker_id, critic_status, merge_status FROM approval_specs WHERE merge_status='$STATUS';"
+                "SELECT spec_id, project, user_id, issue_ref, worker_id, critic_status, merge_status FROM approval_specs WHERE merge_status='$STATUS' $USER_FILTER;"
         else
             sqlite3 -header -column "$DB" \
-                "SELECT spec_id, project, issue_ref, worker_id, critic_status, merge_status FROM approval_specs;"
+                "SELECT spec_id, project, user_id, issue_ref, worker_id, critic_status, merge_status FROM approval_specs WHERE 1=1 $USER_FILTER;"
         fi
         ;;
 
     escalations)
-        echo "=== Open Escalations ==="
+        echo "=== Open Escalations $USER_LABEL ==="
         sqlite3 -header -column "$DB" \
-            "SELECT report_id, submission_type, worker_id, issue_ref, reason, recommended_action FROM escalations WHERE resolution_status='open';"
+            "SELECT report_id, submission_type, user_id, worker_id, issue_ref, reason, recommended_action FROM escalations WHERE resolution_status='open' $USER_FILTER;"
         ;;
 
     agents)
-        echo "=== All Agents ==="
+        echo "=== All Agents $USER_LABEL ==="
         sqlite3 -header -column "$DB" \
-            "SELECT identity, role, project, status, updated_at FROM agents ORDER BY role, project;"
+            "SELECT identity, role, project, user_id, status, updated_at FROM agents WHERE 1=1 $USER_FILTER ORDER BY role, project;"
         ;;
 
     audit)
@@ -122,7 +143,7 @@ case "$COMMAND" in
         ;;
 
     help|*)
-        echo "Usage: query.sh <command> [args...]"
+        echo "Usage: query.sh <command> [args...] [--all-users]"
         echo ""
         echo "Commands:"
         echo "  active-workers          List currently active/blocked Workers"
@@ -138,5 +159,8 @@ case "$COMMAND" in
         echo "  compiler-checks         List recent g3 compliance checks"
         echo "  stats                   Show workflow statistics"
         echo "  help                    Show this help"
+        echo ""
+        echo "Flags:"
+        echo "  --all-users             Show state for all users (default: AIRL_USER=$AIRL_USER)"
         ;;
 esac
