@@ -12,6 +12,25 @@ source "$SCRIPT_DIR/lib/user.sh"
 
 MAX_ATTEMPTS=3
 
+# ── Resume check ────────────────────────────────────────────────────────────
+# If a prior poll-loop run claimed an issue but the director session it spawned
+# called us again (after seeing IDLE for the already-assigned row), re-emit
+# CLAIMED so the director session can dispatch the pre-claimed work.
+# This closes the poll-loop → director handoff gap: the shell claims atomically,
+# the new Claude session re-discovers the claim via the same CLAIMED channel.
+RESUME_CANDIDATE=$(sqlite3 "$DB" "
+    SELECT iq.issue_ref ||'|'|| iq.project ||'|'|| iq.assigned_to
+    FROM issue_queue iq
+    WHERE iq.status = 'assigned'
+      AND iq.assigned_to LIKE 'worker:%:${AIRL_USER}:${AIRL_ARCH}:%'
+    ORDER BY iq.id ASC
+    LIMIT 1;")
+if [[ -n "$RESUME_CANDIDATE" ]]; then
+    IFS='|' read -r RESUME_REF RESUME_PROJECT RESUME_WORKER <<< "$RESUME_CANDIDATE"
+    echo "CLAIMED $RESUME_REF $RESUME_PROJECT $RESUME_WORKER"
+    exit 0
+fi
+
 for attempt in $(seq 1 $MAX_ATTEMPTS); do
     CANDIDATE=$(sqlite3 "$DB" "
         SELECT iq.id ||'|'|| iq.issue_ref ||'|'|| iq.project
