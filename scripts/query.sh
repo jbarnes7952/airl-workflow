@@ -53,6 +53,11 @@ case "$COMMAND" in
             sqlite3 -header -column "$DB" \
                 "SELECT issue_ref, project, user_id, title, priority, status, assigned_to FROM issue_queue WHERE 1=1 $USER_FILTER ORDER BY priority, id;"
         fi
+        STALE=$(sqlite3 "$DB" "SELECT COUNT(*) FROM issue_queue WHERE user_id='default' AND status NOT IN ('completed','cancelled');" 2>/dev/null || echo 0)
+        if [[ "$STALE" -gt 0 ]]; then
+            echo ""
+            echo "WARNING: $STALE stale 'default'-user row(s) detected — run: bash scripts/health-check.sh"
+        fi
         ;;
 
     worktrees)
@@ -64,6 +69,11 @@ case "$COMMAND" in
         else
             sqlite3 -header -column "$DB" \
                 "SELECT name, user_id, repo, issue_ref, worker_id, status FROM worktrees WHERE 1=1 $USER_FILTER;"
+        fi
+        STALE=$(sqlite3 "$DB" "SELECT COUNT(*) FROM worktrees WHERE user_id='default' AND status NOT IN ('merged','abandoned','cancelled');" 2>/dev/null || echo 0)
+        if [[ "$STALE" -gt 0 ]]; then
+            echo ""
+            echo "WARNING: $STALE stale 'default'-user row(s) detected — run: bash scripts/health-check.sh"
         fi
         ;;
 
