@@ -12,25 +12,57 @@ DB="$ROOT_DIR/db/workflow.db"
 source "$SCRIPT_DIR/lib/user.sh"
 
 if [[ $# -lt 3 ]]; then
-    echo "Usage: dispatch.sh <project> <issue-ref> <title> [priority]"
-    echo "  project:    Project name (e.g., AIRL, CairLI, airline, AIRL_castle, airl_kafka_cli)"
-    echo "  issue-ref:  Issue identifier (e.g., issue-42)"
-    echo "  title:      Issue title"
-    echo "  priority:   Optional priority (lower=higher; AIRL defaults to 10, others to 50)"
+    echo "Usage: dispatch.sh <project> <issue-ref> <title> [priority] [--verify] [--blocked-by <issue-ref>] [--arch <arch>]"
+    echo "  project:      Project name (e.g., AIRL, CairLI, airline, AIRL_castle, airl_kafka_cli)"
+    echo "  issue-ref:    Issue identifier (e.g., issue-42)"
+    echo "  title:        Issue title"
+    echo "  priority:     Optional priority (lower=higher; AIRL defaults to 10, others to 50)"
+    echo "  --verify:     Dispatch as a verify job (no source changes, runs test suite only)"
+    echo "  --blocked-by: Block this job until <issue-ref> is completed"
+    echo "  --arch:       Restrict job to a specific architecture"
     exit 1
 fi
 
 PROJECT="$1"
 ISSUE_REF="$2"
 TITLE="$3"
+shift 3
 
 # Default priority: 10 for AIRL, 50 for everything else
-if [[ $# -ge 4 ]]; then
-    PRIORITY="$4"
-elif [[ "$PROJECT" == "AIRL" ]]; then
+if [[ "$PROJECT" == "AIRL" ]]; then
     PRIORITY=10
 else
     PRIORITY=50
+fi
+JOB_TYPE="implement"
+BLOCKED_BY=""
+ARCH_CONSTRAINT=""
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --verify)       JOB_TYPE="verify"; shift ;;
+        --blocked-by)   BLOCKED_BY="$2"; shift 2 ;;
+        --arch)         ARCH_CONSTRAINT="$2"; shift 2 ;;
+        *)
+            if [[ "$1" =~ ^[0-9]+$ ]]; then
+                PRIORITY="$1"; shift
+            else
+                echo "Unknown argument: $1"; exit 1
+            fi
+            ;;
+    esac
+done
+
+# Build NULL-safe SQL values for optional columns
+if [[ -n "$BLOCKED_BY" ]]; then
+    BLOCKED_BY_VAL="'$BLOCKED_BY'"
+else
+    BLOCKED_BY_VAL="NULL"
+fi
+if [[ -n "$ARCH_CONSTRAINT" ]]; then
+    ARCH_CONSTRAINT_VAL="'$ARCH_CONSTRAINT'"
+else
+    ARCH_CONSTRAINT_VAL="NULL"
 fi
 
 # Validate project — check if repo directory exists (supports dynamic project addition)
@@ -73,7 +105,7 @@ if [[ -n "$ACTIVE" ]]; then
     echo "Error: Worker '$ACTIVE' is already active for project '$PROJECT'."
     echo "Queue the issue and wait, or check if the Worker is blocked."
     # Still add to queue but don't assign
-    sqlite3 "$DB" "INSERT INTO issue_queue (project, issue_ref, user_id, title, priority) VALUES ('$PROJECT', '$ISSUE_REF', '$AIRL_USER', '$TITLE', $PRIORITY);"
+    sqlite3 "$DB" "INSERT INTO issue_queue (project, issue_ref, user_id, title, priority, arch_constraint, job_type, blocked_by) VALUES ('$PROJECT', '$ISSUE_REF', '$AIRL_USER', '$TITLE', $PRIORITY, $ARCH_CONSTRAINT_VAL, '$JOB_TYPE', $BLOCKED_BY_VAL);"
     echo "Issue '$ISSUE_REF' queued (not assigned — active Worker exists)."
     exit 0
 fi
@@ -104,8 +136,8 @@ else
             VALUES ('$WORKER_ID', 'worker', '$PROJECT', '$AIRL_USER', '$AIRL_ARCH', '$AIRL_HOST');
         UPDATE agents SET status='active', updated_at=datetime('now')
             WHERE identity='$WORKER_ID' AND user_id='$AIRL_USER';
-        INSERT INTO issue_queue (project, issue_ref, user_id, title, priority, status, assigned_to)
-            VALUES ('$PROJECT', '$ISSUE_REF', '$AIRL_USER', '$TITLE', $PRIORITY, 'assigned', '$WORKER_ID');
+        INSERT INTO issue_queue (project, issue_ref, user_id, title, priority, status, assigned_to, arch_constraint, job_type, blocked_by)
+            VALUES ('$PROJECT', '$ISSUE_REF', '$AIRL_USER', '$TITLE', $PRIORITY, 'assigned', '$WORKER_ID', $ARCH_CONSTRAINT_VAL, '$JOB_TYPE', $BLOCKED_BY_VAL);
         COMMIT;"
 fi
 

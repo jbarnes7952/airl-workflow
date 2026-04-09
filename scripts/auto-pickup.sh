@@ -44,6 +44,11 @@ for attempt in $(seq 1 $MAX_ATTEMPTS); do
                 AND a.status = 'active'
                 AND a.arch = '$AIRL_ARCH'
           )
+          AND (iq.blocked_by IS NULL OR EXISTS (
+              SELECT 1 FROM issue_queue dep
+              WHERE dep.issue_ref = iq.blocked_by
+                AND dep.status = 'completed'
+          ))
         ORDER BY iq.priority ASC, iq.id ASC
         LIMIT 1;")
 

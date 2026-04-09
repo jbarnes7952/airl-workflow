@@ -36,6 +36,8 @@ CREATE TABLE IF NOT EXISTS issue_queue (
         CHECK (status IN ('queued','assigned','completed','cancelled')),
     assigned_to TEXT,
     arch_constraint TEXT,
+    job_type        TEXT NOT NULL DEFAULT 'implement',
+    blocked_by      TEXT,
     created_at  TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at  TEXT NOT NULL DEFAULT (datetime('now')),
     UNIQUE (issue_ref, user_id)

@@ -135,6 +135,17 @@ case "$COMMAND" in
         fi
         ;;
 
+    verify-queue)
+        sqlite3 -column -header "$DB" "
+            SELECT iq.issue_ref, iq.title, iq.arch_constraint,
+                   iq.blocked_by, dep.status as blocking_status
+            FROM issue_queue iq
+            LEFT JOIN issue_queue dep ON dep.issue_ref = iq.blocked_by
+            WHERE iq.job_type = 'verify'
+              AND iq.status != 'completed'
+            ORDER BY iq.id;"
+        ;;
+
     compiler-checks)
         echo "=== Compiler Checks ==="
         sqlite3 -header -column "$DB" \
@@ -166,7 +177,8 @@ case "$COMMAND" in
         echo "  audit [limit]           Show recent audit log entries (default 30)"
         echo "  versions                Show current project versions"
         echo "  version-history [proj]  Show version bump history"
-        echo "  compiler-checks         List recent g3 compliance checks"
+        echo "  verify-queue            List pending cross-arch verify jobs"
+  echo "  compiler-checks         List recent g3 compliance checks"
         echo "  stats                   Show workflow statistics"
         echo "  help                    Show this help"
         echo ""

@@ -275,6 +275,37 @@ The Supervisor committed to the worktree but did NOT merge. For each:
 ### Requirement Specs (cross-repo needs)
 - Handle via Cross-Repo Dependency Protocol (below)
 
+## Cross-Arch Verify Protocol
+
+After any AIRL (or AIRLOS) issue merges, dispatch verify jobs for all other known architectures:
+
+```bash
+# After issue-NNN merges on x86_64, dispatch arm64 verify:
+bash scripts/dispatch.sh AIRL issue-NNN-verify-arm64 \
+    "Verify: issue-NNN <title> on arm64" \
+    --verify --blocked-by issue-NNN --arch arm64
+
+# After issue-NNN merges on arm64, dispatch x86_64 verify:
+bash scripts/dispatch.sh AIRL issue-NNN-verify-x86_64 \
+    "Verify: issue-NNN <title> on x86_64" \
+    --verify --blocked-by issue-NNN --arch x86_64
+```
+
+### Supervisor behavior for verify jobs
+
+When a Supervisor receives a `verify` job:
+1. `cd ~/repos/<project> && git pull`
+2. Run the test suite: `make test > /tmp/make-test.log 2>&1`
+3. **No source changes, no worktree** — verify jobs run against main
+4. If tests pass: mark issue completed, report success
+5. If tests fail: escalate with full test output — this is a regression on this arch
+
+### When to dispatch verify jobs
+
+- After every AIRL stdlib or bootstrap fix (issues touching bootstrap/ or stdlib/)
+- After every AIRL Rust change (cargo test must pass on both arches)
+- NOT needed for: airl-workflow changes, documentation-only changes
+
 ## Cross-Repo Dependency Protocol
 
 When a Supervisor reports a Requirement Spec (cross-repo need):

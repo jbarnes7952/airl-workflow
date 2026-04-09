@@ -44,6 +44,15 @@ UPDATE id_sequences SET next_value=$SPEC_COUNT    WHERE sequence_name='SPEC'    
         sqlite3 "$DB" < "$SCRIPT_DIR/../db/migrations/002-multihost.sql"
         echo "002-multihost migration applied."
     fi
+    # ── Migration 003: verify jobs ──────────────────────────────────────────────
+    COL_JOB_TYPE=$(sqlite3 "$DB" "SELECT COUNT(*) FROM pragma_table_info('issue_queue') WHERE name='job_type';")
+    if [[ "$COL_JOB_TYPE" -eq 0 ]]; then
+        echo "Applying migration 003-verify-jobs..."
+        sqlite3 "$DB" < "$SCRIPT_DIR/../db/migrations/003-verify-jobs.sql"
+        echo "Migration 003 applied."
+    else
+        echo "Migration 003 already applied."
+    fi
     exit 0
 fi
 
