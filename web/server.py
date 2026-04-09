@@ -55,7 +55,7 @@ def query_all(db_path: str) -> dict:
     }
 
     issues = rows("""
-        SELECT id, project, issue_ref, title, priority, status, assigned_to,
+        SELECT id, project, issue_ref, user_id, title, priority, status, assigned_to,
                created_at, updated_at
         FROM issue_queue
         ORDER BY
@@ -65,7 +65,7 @@ def query_all(db_path: str) -> dict:
     """)
 
     worktrees = rows("""
-        SELECT name, repo, issue_ref, worker_id, status, created_at, updated_at
+        SELECT name, user_id, repo, issue_ref, worker_id, status, created_at, updated_at
         FROM worktrees
         ORDER BY
             CASE status WHEN 'active' THEN 0 WHEN 'submitted' THEN 1
@@ -74,7 +74,7 @@ def query_all(db_path: str) -> dict:
     """)
 
     approvals = rows("""
-        SELECT spec_id, project, worker_id, issue_ref, summary, test_results,
+        SELECT spec_id, project, user_id, worker_id, issue_ref, summary, test_results,
                g3_verified, critic_status, merge_status, artifact_path, created_at
         FROM approval_specs
         ORDER BY created_at DESC
@@ -105,7 +105,7 @@ def query_all(db_path: str) -> dict:
     """)
 
     agents = rows("""
-        SELECT identity, role, project, status, created_at, updated_at
+        SELECT identity, user_id, role, project, status, created_at, updated_at
         FROM agents
         ORDER BY
             CASE status WHEN 'active' THEN 0 WHEN 'blocked' THEN 1 ELSE 2 END,
@@ -130,10 +130,18 @@ def query_all(db_path: str) -> dict:
             created_at DESC
     """)
 
+    # Collect distinct user_ids across all user-namespaced tables
+    user_ids = sorted(set(
+        [r['user_id'] for r in issues if r.get('user_id')]
+        + [r['user_id'] for r in worktrees if r.get('user_id')]
+        + [r['user_id'] for r in agents if r.get('user_id') and r.get('role') == 'worker']
+    ))
+
     con.close()
 
     return {
         'stats': stats,
+        'users': user_ids,
         'issues': issues,
         'worktrees': worktrees,
         'approvals': approvals,

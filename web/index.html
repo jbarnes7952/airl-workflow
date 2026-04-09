@@ -114,6 +114,13 @@
 <header>
   <h1>&#x2B21; AIRL Workflow</h1>
   <div id="refresh-info">
+    <label style="color:var(--muted);font-size:11px;display:flex;align-items:center;gap:6px">
+      User:
+      <select id="global-user-filter" style="background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:3px 6px;font-family:inherit;font-size:11px;outline:none">
+        <option value="">All users</option>
+      </select>
+    </label>
+    <span style="color:var(--border)">|</span>
     <div class="spinner" id="spinner"></div>
     <span id="last-updated">&#x2014;</span>
     <span style="color:var(--border)">|</span>
@@ -164,7 +171,7 @@
     </div>
     <div class="tbl-wrap">
       <table><thead><tr>
-        <th>Priority</th><th>Project</th><th>Ref</th><th>Title</th>
+        <th>Priority</th><th>Project</th><th>User</th><th>Ref</th><th>Title</th>
         <th>Status</th><th>Assigned To</th><th>Updated</th>
       </tr></thead><tbody id="issues-body"></tbody></table>
     </div>
@@ -186,7 +193,7 @@
     </div>
     <div class="tbl-wrap">
       <table><thead><tr>
-        <th>Name</th><th>Issue</th><th>Worker</th><th>Repo</th>
+        <th>Name</th><th>User</th><th>Issue</th><th>Worker</th><th>Repo</th>
         <th>Status</th><th>Created</th><th>Updated</th>
       </tr></thead><tbody id="worktrees-body"></tbody></table>
     </div>
@@ -206,7 +213,7 @@
     </div>
     <div class="tbl-wrap">
       <table><thead><tr>
-        <th>Spec ID</th><th>Project</th><th>Issue</th><th>Worker</th>
+        <th>Spec ID</th><th>Project</th><th>User</th><th>Issue</th><th>Worker</th>
         <th>Critic</th><th>G3</th><th>Merge</th><th>Tests</th><th>Date</th>
       </tr></thead><tbody id="pipeline-body"></tbody></table>
     </div>
@@ -242,9 +249,14 @@
   </div>
 
   <div class="tab-panel" id="tab-agents">
-    <div class="section-header"><h2>Agent Registry</h2></div>
+    <div class="section-header">
+      <h2>Agent Registry</h2>
+      <div class="filter-row">
+        <select id="filter-agent-user"><option value="">All users</option></select>
+      </div>
+    </div>
     <div class="tbl-wrap">
-      <table><thead><tr><th>Identity</th><th>Role</th><th>Project</th><th>Status</th><th>Updated</th></tr></thead>
+      <table><thead><tr><th>Identity</th><th>User</th><th>Role</th><th>Project</th><th>Status</th><th>Updated</th></tr></thead>
       <tbody id="agents-body"></tbody></table>
     </div>
   </div>
@@ -273,6 +285,8 @@ let DATA = null;
 let issuesPage = 0;
 let auditPage  = 0;
 const PAGE = 50;
+
+function activeUser() { return $('global-user-filter').value; }
 
 const $ = id => document.getElementById(id);
 
@@ -360,6 +374,21 @@ $('filter-ap-merge').addEventListener('input', renderPipeline);
   $(id).addEventListener('input', ()=>{ auditPage=0; renderAudit(); });
 });
 
+/* Global user filter — re-renders all affected views */
+$('global-user-filter').addEventListener('change', () => {
+  issuesPage = 0;
+  renderIssues();
+  renderWorktrees();
+  renderPipeline();
+  renderAgents();
+});
+
+/* Per-tab agent user filter */
+function wireAgentFilter() {
+  const el = $('filter-agent-user');
+  if (el) el.addEventListener('change', renderAgents);
+}
+
 /* ── Dashboard ── */
 function renderDashboard() {
   const s = DATA.stats;
@@ -419,6 +448,32 @@ function renderDashboard() {
   ).join('');
 }
 
+/* ── User filter population ── */
+/* All user-provided values are passed through esc() before innerHTML insertion */
+function populateUserFilters() {
+  const users = DATA.users || [];
+  // Global header filter
+  const gf = $('global-user-filter');
+  const gcur = gf.value;
+  const userOpts = users.map(u=>'<option value="'+esc(u)+'"'+(u===gcur?' selected':'')+'>'+esc(u)+'</option>').join('');
+  gf.innerHTML = '<option value="">All users</option>' + userOpts;
+
+  // Per-tab agent filter
+  const af = $('filter-agent-user');
+  if (af) {
+    const acur = af.value;
+    const agentOpts = users.map(u=>'<option value="'+esc(u)+'"'+(u===acur?' selected':'')+'>'+esc(u)+'</option>').join('');
+    af.innerHTML = '<option value="">All users</option>' + agentOpts;
+  }
+}
+
+function userBadge(u) {
+  // u is always passed through esc() — safe for innerHTML
+  const safe = esc(u||'');
+  if (!u || u === 'default') return '<span class="mono" style="color:var(--muted);font-size:11px">'+safe+'</span>';
+  return '<span class="badge badge-blue" style="font-size:10px">'+safe+'</span>';
+}
+
 /* ── Issues ── */
 function populateProjectFilter() {
   const projs = [...new Set(DATA.issues.map(i=>i.project).filter(Boolean))].sort();
@@ -432,7 +487,9 @@ function filteredIssues() {
   const proj   = $('filter-issue-project').value;
   const stat   = $('filter-issue-status').value;
   const search = $('filter-issue-search').value.toLowerCase();
+  const user   = $('global-user-filter').value;
   return DATA.issues.filter(i =>
+    (!user   || i.user_id===user) &&
     (!proj   || i.project===proj) &&
     (!stat   || i.status===stat) &&
     (!search || (i.issue_ref||'').toLowerCase().includes(search)
@@ -445,14 +502,15 @@ function renderIssues() {
   const page = rows.slice(issuesPage*PAGE,(issuesPage+1)*PAGE);
   const tb = $('issues-body');
   if (!rows.length) {
-    tb.innerHTML = emptyRow(7,'No issues match the current filters.');
+    tb.innerHTML = emptyRow(8,'No issues match the current filters.');
   } else {
     tb.innerHTML = page.map(i =>
       '<tr>'
       +'<td>'+prioLabel(i.priority)+'</td>'
       +'<td><span style="color:var(--accent)">'+esc(i.project)+'</span></td>'
+      +'<td>'+userBadge(i.user_id)+'</td>'
       +'<td><code style="font-size:11px">'+esc(i.issue_ref)+'</code></td>'
-      +'<td style="max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(i.title)+'</td>'
+      +'<td style="max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(i.title)+'</td>'
       +'<td>'+statusBadge(i.status)+'</td>'
       +'<td class="mono">'+esc(i.assigned_to||'&mdash;')+'</td>'
       +'<td style="color:var(--muted)">'+reltime(i.updated_at)+'</td>'
@@ -470,13 +528,15 @@ function renderIssues() {
 /* ── Worktrees ── */
 function renderWorktrees() {
   const filt = $('filter-wt-status').value;
-  const rows = DATA.worktrees.filter(w=>!filt||w.status===filt);
+  const user = $('global-user-filter').value;
+  const rows = DATA.worktrees.filter(w=>(!filt||w.status===filt)&&(!user||w.user_id===user));
   const tb = $('worktrees-body');
-  if (!rows.length) { tb.innerHTML=emptyRow(7,'No worktrees.'); return; }
+  if (!rows.length) { tb.innerHTML=emptyRow(8,'No worktrees.'); return; }
   tb.innerHTML = rows.map(w => {
     const strike = w.status==='abandoned'?' style="text-decoration:line-through;opacity:0.5"':'';
     return '<tr'+strike+'>'
-      +'<td class="mono" style="font-size:11px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(w.name)+'</td>'
+      +'<td class="mono" style="font-size:11px;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(w.name)+'</td>'
+      +'<td>'+userBadge(w.user_id)+'</td>'
       +'<td><code style="font-size:11px">'+esc(w.issue_ref)+'</code></td>'
       +'<td class="mono">'+esc((w.worker_id||'').split(':')[1]||w.worker_id)+'</td>'
       +'<td class="mono" style="color:var(--muted)">'+esc((w.repo||'').replace(/.*\//,''))+'</td>'
@@ -491,13 +551,15 @@ function renderWorktrees() {
 /* ── Pipeline ── */
 function renderPipeline() {
   const filt = $('filter-ap-merge').value;
-  const rows = DATA.approvals.filter(a=>!filt||a.merge_status===filt);
+  const user = $('global-user-filter').value;
+  const rows = DATA.approvals.filter(a=>(!filt||a.merge_status===filt)&&(!user||a.user_id===user));
   const tb = $('pipeline-body');
-  if (!rows.length) { tb.innerHTML=emptyRow(9,'No approvals.'); return; }
+  if (!rows.length) { tb.innerHTML=emptyRow(10,'No approvals.'); return; }
   tb.innerHTML = rows.map(a =>
     '<tr class="'+(a.merge_status==='pending'?'row-amber':'')+'">'
     +'<td><code style="font-size:11px;color:var(--purple)">'+esc(a.spec_id)+'</code></td>'
     +'<td style="color:var(--accent)">'+esc(a.project)+'</td>'
+    +'<td>'+userBadge(a.user_id)+'</td>'
     +'<td><code style="font-size:11px">'+esc(a.issue_ref)+'</code></td>'
     +'<td class="mono">'+esc((a.worker_id||'').split(':')[1]||a.worker_id)+'</td>'
     +'<td>'+criticBadge(a.critic_status)+'</td>'
@@ -561,15 +623,19 @@ function renderVersions() {
 
 /* ── Agents ── */
 function renderAgents() {
-  $('agents-body').innerHTML = DATA.agents.map(a =>
+  const globalUser = $('global-user-filter').value;
+  const tabUser = ($('filter-agent-user')||{}).value || '';
+  const rows = DATA.agents.filter(a=>(!globalUser||a.user_id===globalUser)&&(!tabUser||a.user_id===tabUser));
+  $('agents-body').innerHTML = rows.map(a =>
     '<tr>'
     +'<td style="font-weight:600">'+agentDot(a.status)+esc(a.identity)+'</td>'
+    +'<td>'+userBadge(a.user_id)+'</td>'
     +'<td>'+badge(a.role,'purple')+'</td>'
     +'<td style="color:var(--accent)">'+esc(a.project||'&mdash;')+'</td>'
     +'<td>'+statusBadge(a.status)+'</td>'
     +'<td style="color:var(--muted)">'+reltime(a.updated_at)+'</td>'
     +'</tr>'
-  ).join('') || emptyRow(5,'No agents.');
+  ).join('') || emptyRow(6,'No agents.');
 }
 
 /* ── Audit ── */
@@ -639,6 +705,7 @@ async function fetchData() {
     $('error-banner').style.display='none';
     populateProjectFilter();
     populateActionFilter();
+    populateUserFilters();
     renderDashboard();
     renderIssues();
     renderWorktrees();
@@ -656,6 +723,7 @@ async function fetchData() {
   }
 }
 
+wireAgentFilter();
 fetchData();
 setInterval(fetchData, 10000);
 </script>
