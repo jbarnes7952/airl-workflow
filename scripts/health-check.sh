@@ -43,6 +43,35 @@ while IFS='|' read -r issue_ref project user issue_status; do
     fi
 done < <(sqlite3 "$DB" "SELECT issue_ref, project, user_id, status FROM issue_queue WHERE status IN ('queued','assigned');")
 
+# Check agents: active but their issue is terminal or their worktree is gone
+while IFS='|' read -r identity user_id; do
+    # Find the issue assigned to this worker
+    ISSUE=$(sqlite3 "$DB" "SELECT issue_ref FROM issue_queue WHERE assigned_to='$identity' AND status NOT IN ('completed','cancelled') LIMIT 1;")
+    if [[ -z "$ISSUE" ]]; then
+        echo "FIXED: agent '$identity' ($user_id) is active but has no open issue → idle"
+        sqlite3 "$DB" "UPDATE agents SET status='idle', updated_at=datetime('now') WHERE identity='$identity';"
+        FIXED=$((FIXED+1))
+    else
+        # Check if the worktree exists
+        WORKTREE_NAME=$(sqlite3 "$DB" "SELECT name FROM worktrees WHERE issue_ref='$ISSUE' AND status IN ('active','submitted') LIMIT 1;")
+        if [[ -n "$WORKTREE_NAME" ]]; then
+            REPO=$(sqlite3 "$DB" "SELECT repo FROM worktrees WHERE name='$WORKTREE_NAME' LIMIT 1;")
+            REPO_EXPANDED="${REPO/#\~/$HOME}"
+            if [[ ! -d "$REPO_EXPANDED/.worktrees/$WORKTREE_NAME" ]]; then
+                echo "FIXED: agent '$identity' ($user_id) active but worktree missing on disk → idle"
+                sqlite3 "$DB" "UPDATE agents SET status='idle', updated_at=datetime('now') WHERE identity='$identity';"
+                FIXED=$((FIXED+1))
+            else
+                OK=$((OK+1))
+            fi
+        else
+            echo "FIXED: agent '$identity' ($user_id) active but no active worktree → idle"
+            sqlite3 "$DB" "UPDATE agents SET status='idle', updated_at=datetime('now') WHERE identity='$identity';"
+            FIXED=$((FIXED+1))
+        fi
+    fi
+done < <(sqlite3 "$DB" "SELECT identity, user_id FROM agents WHERE status='active';")
+
 echo ""
 echo "=== Health Check Summary ==="
 echo "OK:               $OK"
