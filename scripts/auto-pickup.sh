@@ -17,21 +17,40 @@ for attempt in $(seq 1 $MAX_ATTEMPTS); do
         SELECT iq.id ||'|'|| iq.issue_ref ||'|'|| iq.project
         FROM issue_queue iq
         WHERE iq.status='queued'
-          AND iq.user_id='$AIRL_USER'
           AND (iq.arch_constraint IS NULL OR iq.arch_constraint='$AIRL_ARCH')
           AND NOT EXISTS (
               SELECT 1 FROM agents a
               WHERE a.project = iq.project
                 AND a.role = 'worker'
                 AND a.status = 'active'
-                AND a.user_id = '$AIRL_USER'
                 AND a.arch = '$AIRL_ARCH'
           )
         ORDER BY iq.priority ASC, iq.id ASC
         LIMIT 1;")
 
     if [[ -z "$CANDIDATE" ]]; then
-        echo "IDLE"
+        TOTAL_QUEUED=$(sqlite3 "$DB" "SELECT COUNT(*) FROM issue_queue WHERE status='queued';")
+        if [[ "$TOTAL_QUEUED" -eq 0 ]]; then
+            echo "IDLE (queue is empty)"
+            exit 0
+        fi
+        ARCH_BLOCKED=$(sqlite3 "$DB" "SELECT COUNT(*) FROM issue_queue WHERE status='queued' AND arch_constraint IS NOT NULL AND arch_constraint != '$AIRL_ARCH';")
+        ALL_PROJECTS_BUSY=$(sqlite3 "$DB" "
+            SELECT COUNT(*) FROM issue_queue iq
+            WHERE iq.status='queued'
+              AND (iq.arch_constraint IS NULL OR iq.arch_constraint='$AIRL_ARCH')
+              AND EXISTS (
+                  SELECT 1 FROM agents a
+                  WHERE a.project=iq.project AND a.role='worker'
+                    AND a.status='active' AND a.arch='$AIRL_ARCH'
+              );")
+        if [[ "$ARCH_BLOCKED" -gt 0 && "$ALL_PROJECTS_BUSY" -eq 0 ]]; then
+            echo "IDLE ($ARCH_BLOCKED issue(s) queued but arch-constrained to a different arch, none for $AIRL_ARCH)"
+        elif [[ "$ALL_PROJECTS_BUSY" -gt 0 ]]; then
+            echo "IDLE ($ALL_PROJECTS_BUSY issue(s) queued but all their projects have active workers on $AIRL_ARCH)"
+        else
+            echo "IDLE ($TOTAL_QUEUED issue(s) queued but none claimable — check arch constraints and active workers)"
+        fi
         exit 0
     fi
 
@@ -53,12 +72,12 @@ for attempt in $(seq 1 $MAX_ATTEMPTS); do
         BEGIN EXCLUSIVE;
         UPDATE issue_queue
             SET status='assigned', assigned_to='$WORKER_ID', updated_at=datetime('now')
-            WHERE id=$ISSUE_ID AND status='queued' AND user_id='$AIRL_USER';
+            WHERE id=$ISSUE_ID AND status='queued';
         INSERT OR IGNORE INTO agents (identity, role, project, user_id, arch, host)
             VALUES ('$WORKER_ID', 'worker', '$PROJECT', '$AIRL_USER', '$AIRL_ARCH', '$AIRL_HOST');
         UPDATE agents
             SET status='active', updated_at=datetime('now')
-            WHERE identity='$WORKER_ID' AND user_id='$AIRL_USER';
+            WHERE identity='$WORKER_ID';
         COMMIT;"
 
     # Verify we won the race
@@ -70,5 +89,26 @@ for attempt in $(seq 1 $MAX_ATTEMPTS); do
     # Another director claimed it -- try next candidate
 done
 
-echo "IDLE"
+TOTAL_QUEUED=$(sqlite3 "$DB" "SELECT COUNT(*) FROM issue_queue WHERE status='queued';")
+if [[ "$TOTAL_QUEUED" -eq 0 ]]; then
+    echo "IDLE (queue is empty)"
+    exit 0
+fi
+ARCH_BLOCKED=$(sqlite3 "$DB" "SELECT COUNT(*) FROM issue_queue WHERE status='queued' AND arch_constraint IS NOT NULL AND arch_constraint != '$AIRL_ARCH';")
+ALL_PROJECTS_BUSY=$(sqlite3 "$DB" "
+    SELECT COUNT(*) FROM issue_queue iq
+    WHERE iq.status='queued'
+      AND (iq.arch_constraint IS NULL OR iq.arch_constraint='$AIRL_ARCH')
+      AND EXISTS (
+          SELECT 1 FROM agents a
+          WHERE a.project=iq.project AND a.role='worker'
+            AND a.status='active' AND a.arch='$AIRL_ARCH'
+      );")
+if [[ "$ARCH_BLOCKED" -gt 0 && "$ALL_PROJECTS_BUSY" -eq 0 ]]; then
+    echo "IDLE ($ARCH_BLOCKED issue(s) queued but arch-constrained to a different arch, none for $AIRL_ARCH)"
+elif [[ "$ALL_PROJECTS_BUSY" -gt 0 ]]; then
+    echo "IDLE ($ALL_PROJECTS_BUSY issue(s) queued but all their projects have active workers on $AIRL_ARCH)"
+else
+    echo "IDLE ($TOTAL_QUEUED issue(s) queued but none claimable — check arch constraints and active workers)"
+fi
 exit 0
