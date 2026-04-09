@@ -67,8 +67,8 @@ if [[ -n "$ORPHANED" ]]; then
     exit 1
 fi
 
-# Check for existing active Worker on this project (per-user)
-ACTIVE=$(sqlite3 "$DB" "SELECT identity FROM agents WHERE project='$PROJECT' AND role='worker' AND status='active' AND user_id='$AIRL_USER' LIMIT 1;")
+# Check for existing active Worker on this project (per-user, per-arch)
+ACTIVE=$(sqlite3 "$DB" "SELECT identity FROM agents WHERE project='$PROJECT' AND role='worker' AND status='active' AND user_id='$AIRL_USER' AND arch='$AIRL_ARCH' LIMIT 1;")
 if [[ -n "$ACTIVE" ]]; then
     echo "Error: Worker '$ACTIVE' is already active for project '$PROJECT'."
     echo "Queue the issue and wait, or check if the Worker is blocked."
@@ -80,24 +80,34 @@ fi
 
 # Determine Worker identity
 INSTANCE="01"
-WORKER_ID="worker:${PROJECT,,}:${AIRL_USER}:$INSTANCE"
-
-# Ensure Worker agent exists in the registry
-sqlite3 "$DB" "INSERT OR IGNORE INTO agents (identity, role, project, user_id) VALUES ('$WORKER_ID', 'worker', '$PROJECT', '$AIRL_USER');"
+WORKER_ID="worker:${PROJECT,,}:${AIRL_USER}:${AIRL_ARCH}:$INSTANCE"
 
 # Verify g3 compiler for non-AIRL projects (§2.1 three-layer enforcement, layer 1)
 bash "$SCRIPT_DIR/verify-g3.sh" "$WORKER_ID" "$PROJECT"
 
-# Create the issue in the queue (or assign if already queued by intake.sh)
+# Atomically: register agent, assign issue, activate worker
 EXISTING_ISSUE=$(sqlite3 "$DB" "SELECT issue_ref FROM issue_queue WHERE issue_ref='$ISSUE_REF' AND user_id='$AIRL_USER';")
 if [[ -n "$EXISTING_ISSUE" ]]; then
-    sqlite3 "$DB" "UPDATE issue_queue SET status='assigned', assigned_to='$WORKER_ID', updated_at=datetime('now') WHERE issue_ref='$ISSUE_REF' AND user_id='$AIRL_USER';"
+    db_write_exec "$DB" "
+        BEGIN EXCLUSIVE;
+        INSERT OR IGNORE INTO agents (identity, role, project, user_id, arch, host)
+            VALUES ('$WORKER_ID', 'worker', '$PROJECT', '$AIRL_USER', '$AIRL_ARCH', '$AIRL_HOST');
+        UPDATE agents SET status='active', updated_at=datetime('now')
+            WHERE identity='$WORKER_ID' AND user_id='$AIRL_USER';
+        UPDATE issue_queue SET status='assigned', assigned_to='$WORKER_ID', updated_at=datetime('now')
+            WHERE issue_ref='$ISSUE_REF' AND user_id='$AIRL_USER';
+        COMMIT;"
 else
-    sqlite3 "$DB" "INSERT INTO issue_queue (project, issue_ref, user_id, title, priority, status, assigned_to) VALUES ('$PROJECT', '$ISSUE_REF', '$AIRL_USER', '$TITLE', $PRIORITY, 'assigned', '$WORKER_ID');"
+    db_write_exec "$DB" "
+        BEGIN EXCLUSIVE;
+        INSERT OR IGNORE INTO agents (identity, role, project, user_id, arch, host)
+            VALUES ('$WORKER_ID', 'worker', '$PROJECT', '$AIRL_USER', '$AIRL_ARCH', '$AIRL_HOST');
+        UPDATE agents SET status='active', updated_at=datetime('now')
+            WHERE identity='$WORKER_ID' AND user_id='$AIRL_USER';
+        INSERT INTO issue_queue (project, issue_ref, user_id, title, priority, status, assigned_to)
+            VALUES ('$PROJECT', '$ISSUE_REF', '$AIRL_USER', '$TITLE', $PRIORITY, 'assigned', '$WORKER_ID');
+        COMMIT;"
 fi
-
-# Activate the Worker
-sqlite3 "$DB" "UPDATE agents SET status='active', updated_at=datetime('now') WHERE identity='$WORKER_ID' AND user_id='$AIRL_USER';"
 
 # Repo path uses convention: ~/repos/$PROJECT (validated above)
 REPO_PATH="~/repos/$PROJECT"

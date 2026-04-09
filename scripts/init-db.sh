@@ -36,6 +36,14 @@ UPDATE id_sequences SET next_value=$SPEC_COUNT    WHERE sequence_name='SPEC'    
 "
         echo "Multi-user migration applied."
     fi
+    # Apply 002-multihost if not yet applied
+    if ! sqlite3 "$DB" "SELECT version FROM schema_migrations WHERE version='002-multihost';" 2>/dev/null | grep -q '002-multihost'; then
+        echo "Applying 002-multihost migration..."
+        sqlite3 "$DB" "PRAGMA journal_mode=DELETE;"
+        rm -f "${DB}-wal" "${DB}-shm"
+        sqlite3 "$DB" < "$SCRIPT_DIR/../db/migrations/002-multihost.sql"
+        echo "002-multihost migration applied."
+    fi
     exit 0
 fi
 

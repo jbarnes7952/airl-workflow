@@ -1,7 +1,7 @@
 -- AIRL Multi-Agent Workflow Schema
 -- Source: airl_multiagent_spec_v0.4 §6
 
-PRAGMA journal_mode=WAL;
+PRAGMA journal_mode=DELETE;
 PRAGMA foreign_keys=ON;
 
 -- Agent identities: role:project:user:instance
@@ -11,9 +11,17 @@ CREATE TABLE IF NOT EXISTS agents (
     role        TEXT NOT NULL CHECK (role IN ('supervisor','worker','approver','critic','merger')),
     project     TEXT,
     status      TEXT NOT NULL DEFAULT 'idle' CHECK (status IN ('idle','active','blocked')),
+    arch        TEXT NOT NULL DEFAULT '',
+    host        TEXT NOT NULL DEFAULT '',
     created_at  TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at  TEXT NOT NULL DEFAULT (datetime('now')),
     PRIMARY KEY (identity, user_id)
+);
+
+-- Schema migration tracking
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    version    TEXT PRIMARY KEY,
+    applied_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
 -- Issue queue (§6: issue_queue)
@@ -27,6 +35,7 @@ CREATE TABLE IF NOT EXISTS issue_queue (
     status      TEXT NOT NULL DEFAULT 'queued'
         CHECK (status IN ('queued','assigned','completed','cancelled')),
     assigned_to TEXT,
+    arch_constraint TEXT,
     created_at  TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at  TEXT NOT NULL DEFAULT (datetime('now')),
     UNIQUE (issue_ref, user_id)

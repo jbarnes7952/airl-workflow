@@ -8,8 +8,18 @@
 # --fail: Exit with error code 1 if stale (for use in submission gates)
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+source "$SCRIPT_DIR/lib/user.sh"
+
 AIRL_ROOT="$HOME/repos/AIRL"
-G3="$AIRL_ROOT/g3"
+G3="$AIRL_ROOT/g3-${AIRL_ARCH}"
+if [[ ! -f "$G3" ]]; then
+    G3_FALLBACK="$AIRL_ROOT/g3"
+    if [[ -f "$G3_FALLBACK" ]]; then
+        echo "WARNING: arch-specific g3-${AIRL_ARCH} not found, falling back to $G3_FALLBACK"
+        G3="$G3_FALLBACK"
+    fi
+fi
 FAIL_MODE="${1:-}"
 
 if [[ ! -f "$G3" ]]; then

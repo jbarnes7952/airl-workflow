@@ -27,7 +27,14 @@ if [[ "$PROJECT" == "AIRL" || "$PROJECT" == "AIRLOS" ]]; then
     exit 0
 fi
 
-G3_PATH="$HOME/repos/AIRL/g3"
+G3_PATH="$HOME/repos/AIRL/g3-${AIRL_ARCH}"
+if [[ ! -x "$G3_PATH" ]]; then
+    G3_PATH_FALLBACK="$HOME/repos/AIRL/g3"
+    if [[ -x "$G3_PATH_FALLBACK" ]]; then
+        echo "WARNING: arch-specific g3-${AIRL_ARCH} not found, falling back to $G3_PATH_FALLBACK"
+        G3_PATH="$G3_PATH_FALLBACK"
+    fi
+fi
 VERIFIED=0
 
 if [[ -x "$G3_PATH" ]]; then

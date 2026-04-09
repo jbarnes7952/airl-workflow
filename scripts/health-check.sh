@@ -44,7 +44,15 @@ while IFS='|' read -r issue_ref project user issue_status; do
 done < <(sqlite3 "$DB" "SELECT issue_ref, project, user_id, status FROM issue_queue WHERE status IN ('queued','assigned');")
 
 # Check agents: active but their issue is terminal or their worktree is gone
-while IFS='|' read -r identity user_id; do
+while IFS='|' read -r identity user_id agent_arch agent_host; do
+    if [[ -n "$agent_arch" && "$agent_arch" != "$AIRL_ARCH" ]]; then
+        echo "SKIP: $identity belongs to arch $agent_arch (ours: $AIRL_ARCH) — not touching"
+        continue
+    fi
+    if [[ -n "$agent_host" && "$agent_host" != "$AIRL_HOST" ]]; then
+        echo "SKIP: $identity belongs to host $agent_host (ours: $AIRL_HOST) — not touching"
+        continue
+    fi
     # Find the issue assigned to this worker
     ISSUE=$(sqlite3 "$DB" "SELECT issue_ref FROM issue_queue WHERE assigned_to='$identity' AND status NOT IN ('completed','cancelled') LIMIT 1;")
     if [[ -z "$ISSUE" ]]; then
@@ -70,7 +78,7 @@ while IFS='|' read -r identity user_id; do
             FIXED=$((FIXED+1))
         fi
     fi
-done < <(sqlite3 "$DB" "SELECT identity, user_id FROM agents WHERE status='active';")
+done < <(sqlite3 "$DB" "SELECT identity, user_id, arch, host FROM agents WHERE status='active';")
 
 echo ""
 echo "=== Health Check Summary ==="

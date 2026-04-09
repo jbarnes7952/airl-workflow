@@ -134,6 +134,37 @@ After understanding a request, determine affected repos **without asking the use
    make test > /tmp/make-test.log 2>&1 && tail -5 /tmp/make-test.log || { tail -40 /tmp/make-test.log; exit 1; }
    ```
 
+## Auto-Pickup Protocol
+
+When no Supervisors are active and the queue may have work, run:
+
+```bash
+bash scripts/auto-pickup.sh
+```
+
+### When to call
+
+- **At startup**, before reading specs — pick up any leftover queued issues from a prior session
+- **After all Supervisors complete** with no remaining active supervisors
+- **After an escalation or cancellation** that idles a worker (the project slot is now free)
+
+### Output meanings
+
+| Output | Meaning | Action |
+|--------|---------|--------|
+| `CLAIMED <issue-ref> <project> <worker-id>` | Atomically claimed the next queued issue | Spawn a Supervisor for that project/issue |
+| `IDLE` | Queue empty or all candidates have active workers on this arch | Wait for user to submit new work |
+
+### Arch pinning
+
+To restrict an issue to a specific architecture:
+
+```sql
+UPDATE issue_queue SET arch_constraint='x86_64' WHERE issue_ref='issue-NNN';
+```
+
+Issues with `arch_constraint` are only picked up by directors running on the matching arch. Issues with no constraint are claimed by any arch.
+
 ### Supervisor Dispatch
 
 Group issues by repo. For each repo with dispatched issues, spawn one Supervisor. **This is a two-step process — NEVER skip TeamCreate.**
