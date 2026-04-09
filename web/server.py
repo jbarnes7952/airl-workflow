@@ -27,7 +27,7 @@ MIME = {
 }
 
 
-def query_all(db_path: str) -> dict:
+def query_all(db_path: str, user_filter: str = '') -> dict:
     con = sqlite3.connect(f'file:{db_path}?mode=ro', uri=True)
     con.row_factory = sqlite3.Row
     c = con.cursor()
@@ -41,6 +41,7 @@ def query_all(db_path: str) -> dict:
         row = c.fetchone()
         return row[0] if row else 0
 
+    # Stats are always global (not filtered by user)
     stats = {
         'issues_queued':    scalar("SELECT COUNT(*) FROM issue_queue WHERE status='queued'"),
         'issues_assigned':  scalar("SELECT COUNT(*) FROM issue_queue WHERE status='assigned'"),
@@ -54,31 +55,37 @@ def query_all(db_path: str) -> dict:
         'total_worktrees':  scalar("SELECT COUNT(*) FROM worktrees"),
     }
 
-    issues = rows("""
+    uf_clause = 'AND user_id = ?' if user_filter else ''
+    uf_params = (user_filter,) if user_filter else ()
+
+    issues = rows(f"""
         SELECT id, project, issue_ref, user_id, title, priority, status, assigned_to,
                created_at, updated_at
         FROM issue_queue
+        WHERE 1=1 {uf_clause}
         ORDER BY
             CASE status WHEN 'assigned' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END,
             priority ASC,
             updated_at DESC
-    """)
+    """, uf_params)
 
-    worktrees = rows("""
+    worktrees = rows(f"""
         SELECT name, user_id, repo, issue_ref, worker_id, status, created_at, updated_at
         FROM worktrees
+        WHERE 1=1 {uf_clause}
         ORDER BY
             CASE status WHEN 'active' THEN 0 WHEN 'submitted' THEN 1
                         WHEN 'merged' THEN 2 ELSE 3 END,
             updated_at DESC
-    """)
+    """, uf_params)
 
-    approvals = rows("""
+    approvals = rows(f"""
         SELECT spec_id, project, user_id, worker_id, issue_ref, summary, test_results,
                g3_verified, critic_status, merge_status, artifact_path, created_at
         FROM approval_specs
+        WHERE 1=1 {uf_clause}
         ORDER BY created_at DESC
-    """)
+    """, uf_params)
 
     escalations = rows("""
         SELECT report_id, submission_type, worker_id, issue_ref, reason,
@@ -104,13 +111,14 @@ def query_all(db_path: str) -> dict:
         LIMIT 50
     """)
 
-    agents = rows("""
+    agents = rows(f"""
         SELECT identity, user_id, role, project, status, created_at, updated_at
         FROM agents
+        WHERE 1=1 {uf_clause}
         ORDER BY
             CASE status WHEN 'active' THEN 0 WHEN 'blocked' THEN 1 ELSE 2 END,
             role, identity
-    """)
+    """, uf_params)
 
     audit = rows("""
         SELECT id, actor, action, target, detail, logged_at
@@ -130,12 +138,15 @@ def query_all(db_path: str) -> dict:
             created_at DESC
     """)
 
-    # Collect distinct user_ids across all user-namespaced tables
-    user_ids = sorted(set(
-        [r['user_id'] for r in issues if r.get('user_id')]
-        + [r['user_id'] for r in worktrees if r.get('user_id')]
-        + [r['user_id'] for r in agents if r.get('user_id') and r.get('role') == 'worker']
-    ))
+    # Collect distinct user_ids across all user-namespaced tables (always unfiltered, for dropdown)
+    all_user_rows = rows("""
+        SELECT DISTINCT user_id FROM (
+            SELECT user_id FROM issue_queue WHERE user_id IS NOT NULL
+            UNION SELECT user_id FROM worktrees WHERE user_id IS NOT NULL
+            UNION SELECT user_id FROM agents WHERE user_id IS NOT NULL
+        ) ORDER BY user_id
+    """)
+    user_ids = [r['user_id'] for r in all_user_rows]
 
     con.close()
 
@@ -151,6 +162,7 @@ def query_all(db_path: str) -> dict:
         'agents': agents,
         'audit': audit,
         'req_specs': req_specs,
+        'current_user': None,  # filled in by Handler with env-derived value
     }
 
 
@@ -187,12 +199,24 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(b'Not found')
 
+    @staticmethod
+    def _current_user():
+        try:
+            return os.environ.get('AIRL_USER') or os.getlogin()
+        except Exception:
+            return ''
+
     def do_GET(self):
-        path = self.path.split('?')[0]
+        from urllib.parse import urlparse, parse_qs
+        parsed = urlparse(self.path)
+        path = parsed.path
+        params = parse_qs(parsed.query)
 
         if path == '/api/data':
             try:
-                data = query_all(self.db_path)
+                user_filter = params.get('user', [''])[0]
+                data = query_all(self.db_path, user_filter=user_filter)
+                data['current_user'] = self._current_user()
                 self.send_json(data)
             except Exception as e:
                 self.send_json({'error': str(e)}, status=500)

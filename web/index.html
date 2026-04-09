@@ -450,10 +450,15 @@ function renderDashboard() {
 
 /* ── User filter population ── */
 /* All user-provided values are passed through esc() before innerHTML insertion */
+let _userFilterInitialized = false;
 function populateUserFilters() {
   const users = DATA.users || [];
-  // Global header filter
+  // Global header filter — default to server-reported current_user on first load
   const gf = $('global-user-filter');
+  if (!_userFilterInitialized && DATA.current_user) {
+    gf.value = DATA.current_user;
+    _userFilterInitialized = true;
+  }
   const gcur = gf.value;
   const userOpts = users.map(u=>'<option value="'+esc(u)+'"'+(u===gcur?' selected':'')+'>'+esc(u)+'</option>').join('');
   gf.innerHTML = '<option value="">All users</option>' + userOpts;
