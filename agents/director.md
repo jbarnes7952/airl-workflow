@@ -41,6 +41,7 @@ Three tiers: **Director** is the team lead. **Supervisors** are team members (sp
 | `repos/kafka_sdk_bench` | AIRL + Python | Kafka SDK performance benchmark |
 | `repos/AIRLOS` | C + asm | Capability-based microkernel |
 | `repos/canopy` | AIRL | Algebraic TUI framework |
+| `repos/AirMux` | AIRL + C | Terminal multiplexer (tmux-like, Canopy-based) |
 
 ## Spec Intake Protocol
 
@@ -216,7 +217,14 @@ The Supervisor prompt must include:
 - Build instructions (g3 for AIRL ecosystem, cargo for AIRL core, make for AIRLOS)
 - Worktree naming convention: `worker:{project}:{instance}/{issue-ref}`
 
-Up to 5 Supervisors can run in parallel across different repos. One Supervisor per project at a time.
+**Parallel Supervisor limit** is user-dependent — check `$USER` before dispatching:
+
+| User | Max parallel Supervisors |
+|------|--------------------------|
+| `tbarnes` | **1** (token budget constraint — queue remaining issues and dispatch sequentially) |
+| *(default)* | **5** |
+
+One Supervisor per project at a time regardless of limit.
 
 The Supervisor owns the full cycle: spawn Workers → Critic review → fix cycles → commit → test → merge (leaf) or report ready (library).
 
