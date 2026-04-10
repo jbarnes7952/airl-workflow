@@ -36,12 +36,32 @@ if [[ ! -x "$G3_PATH" ]]; then
     fi
 fi
 VERIFIED=0
+AIRL_STDLIB="$HOME/repos/AIRL/stdlib"
+export AIRL_STDLIB
 
 if [[ -x "$G3_PATH" ]]; then
-    # Quick sanity: g3 should respond to --help or produce a recognizable error
-    if "$G3_PATH" --help >/dev/null 2>&1 || "$G3_PATH" 2>&1 | grep -qi "airl\|usage\|compile" >/dev/null 2>&1; then
-        VERIFIED=1
+    # Smoke-compile a trivial AIRL file to confirm g3 is functional, not just present.
+    # A binary that OOMs on startup (e.g. TCO regression) will fail here even if executable.
+    SMOKE_SRC=$(mktemp /tmp/g3-verify-XXXXXX.airl)
+    SMOKE_BIN=$(mktemp /tmp/g3-verify-XXXXXX)
+    printf '(print "g3-ok")' > "$SMOKE_SRC"
+    if timeout 30 "$G3_PATH" -- "$SMOKE_SRC" -o "$SMOKE_BIN" > /tmp/g3-verify.log 2>&1; then
+        ACTUAL=$(timeout 5 "$SMOKE_BIN" 2>&1 || true)
+        if [[ "$ACTUAL" == "g3-ok" ]]; then
+            VERIFIED=1
+        else
+            echo "WARNING: g3 compiled but output was '$ACTUAL' (expected 'g3-ok')"
+        fi
+    else
+        rc=$?
+        if [[ $rc -eq 124 ]]; then
+            echo "WARNING: g3 timed out on smoke compile (OOM or TCO regression?)"
+        else
+            echo "WARNING: g3 failed to compile smoke test (exit $rc)"
+        fi
+        cat /tmp/g3-verify.log
     fi
+    rm -f "$SMOKE_SRC" "$SMOKE_BIN" /tmp/g3-verify.log
 fi
 
 sqlite3 "$DB" "INSERT INTO compiler_checks (worker_id, project, verified) VALUES ('$WORKER_ID', '$PROJECT', $VERIFIED);"
