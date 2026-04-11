@@ -66,6 +66,13 @@ while IFS='|' read -r identity user_id agent_arch agent_host; do
         echo "SKIP: $identity belongs to host $agent_host (ours: $AIRL_HOST) — not touching"
         continue
     fi
+    # Directors and supervisors manage sessions, not issues — never auto-idle them
+    ROLE=$(sqlite3 "$DB" "SELECT role FROM agents WHERE identity='$identity' LIMIT 1;")
+    if [[ "$ROLE" == "director" || "$ROLE" == "supervisor" ]]; then
+        echo "OK: $identity ($ROLE) — session agent, skipping issue check"
+        OK=$((OK+1))
+        continue
+    fi
     # Find the issue assigned to this worker
     ISSUE=$(sqlite3 "$DB" "SELECT issue_ref FROM issue_queue WHERE assigned_to='$identity' AND status NOT IN ('completed','cancelled') LIMIT 1;")
     if [[ -z "$ISSUE" ]]; then
