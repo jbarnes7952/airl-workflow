@@ -34,19 +34,32 @@ while IFS='|' read -r name repo status user; do
     fi
 done < <(sqlite3 "$DB" "SELECT name, repo, status, user_id FROM worktrees WHERE status IN ('active','submitted');")
 
-# Check orphaned issues: queued/assigned but no active/submitted worktree
+# Check orphaned issues: assigned but no active/submitted worktree → reset to queued
 while IFS='|' read -r issue_ref project user issue_status; do
     HAS_WORKTREE=$(sqlite3 "$DB" "SELECT COUNT(*) FROM worktrees WHERE issue_ref='$issue_ref' AND status IN ('active','submitted');")
     if [[ "$HAS_WORKTREE" == "0" ]]; then
-        echo "NEEDS ATTENTION: issue '$issue_ref' ($project, $user) is $issue_status but has no active worktree"
-        NEEDS_ATTENTION=$((NEEDS_ATTENTION + 1))
+        if [[ "$issue_status" == "assigned" ]]; then
+            echo "FIXED: issue '$issue_ref' ($project, $user) assigned but no active worktree → queued"
+            sqlite3 "$DB" "UPDATE issue_queue SET status='queued', updated_at=datetime('now') WHERE issue_ref='$issue_ref';"
+            FIXED=$((FIXED + 1))
+        fi
+        # queued issues without a worktree are normal — no action needed
     fi
-done < <(sqlite3 "$DB" "SELECT issue_ref, project, user_id, status FROM issue_queue WHERE status IN ('queued','assigned');")
+done < <(sqlite3 "$DB" "SELECT issue_ref, project, creator_id, status FROM issue_queue WHERE status IN ('queued','assigned');")
 
 # Check agents: active but their issue is terminal or their worktree is gone
 while IFS='|' read -r identity user_id agent_arch agent_host; do
+    # Cross-arch agents: only skip if they still have an open issue on their arch.
+    # If all their issues are terminal, it's safe to mark them idle regardless of arch.
     if [[ -n "$agent_arch" && "$agent_arch" != "$AIRL_ARCH" ]]; then
-        echo "SKIP: $identity belongs to arch $agent_arch (ours: $AIRL_ARCH) — not touching"
+        OPEN=$(sqlite3 "$DB" "SELECT COUNT(*) FROM issue_queue WHERE assigned_to='$identity' AND status NOT IN ('completed','cancelled');")
+        if [[ "$OPEN" -gt 0 ]]; then
+            echo "SKIP: $identity belongs to arch $agent_arch (ours: $AIRL_ARCH) — still has open issue"
+            continue
+        fi
+        echo "FIXED: agent '$identity' ($user_id, arch=$agent_arch) active but all issues terminal → idle"
+        sqlite3 "$DB" "UPDATE agents SET status='idle', updated_at=datetime('now') WHERE identity='$identity';"
+        FIXED=$((FIXED+1))
         continue
     fi
     if [[ -n "$agent_host" && "$agent_host" != "$AIRL_HOST" ]]; then
@@ -82,8 +95,5 @@ done < <(sqlite3 "$DB" "SELECT identity, user_id, arch, host FROM agents WHERE s
 
 echo ""
 echo "=== Health Check Summary ==="
-echo "OK:               $OK"
-echo "Fixed:            $FIXED"
-echo "Needs attention:  $NEEDS_ATTENTION"
-
-[ "$NEEDS_ATTENTION" -eq 0 ]
+echo "OK:    $OK"
+echo "Fixed: $FIXED"
