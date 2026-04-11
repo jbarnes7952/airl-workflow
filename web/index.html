@@ -204,6 +204,22 @@
               letter-spacing:0.15em; margin-bottom:12px;
               font-family:'Orbitron',monospace; font-weight:700; }
 
+  /* ── Session tree ── */
+  .session-tree { width:100%; }
+  .tree-row { display:flex; align-items:center; gap:6px; padding:3px 0; min-height:26px; }
+  .tree-row:hover { background:rgba(240,160,0,0.03); }
+  .tree-connector { color:var(--border-bright); font-family:'IBM Plex Mono',monospace;
+    font-size:11px; line-height:1; flex-shrink:0; user-select:none; }
+  .tree-label { display:flex; align-items:center; gap:6px; flex-wrap:wrap; min-width:0; }
+  .tree-id { font-family:'IBM Plex Mono',monospace; font-size:11px; color:var(--text);
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:320px; }
+  .tree-id-director { color:var(--accent); font-weight:700; font-size:12px; }
+  .tree-id-supervisor { color:var(--text); }
+  .tree-id-virtual { color:var(--muted); font-style:italic; }
+  .tree-meta { font-size:10px; color:var(--muted); white-space:nowrap; font-family:'IBM Plex Mono',monospace; }
+  .tree-issue { font-size:11px; color:var(--accent); font-family:'IBM Plex Mono',monospace; }
+  .tree-wt { font-size:10px; color:var(--muted); font-family:'IBM Plex Mono',monospace;
+    max-width:260px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; display:inline-block; }
   /* ── Misc ── */
   .version-num { font-weight:700; font-size:14px; color:var(--green);
     font-family:'Orbitron',monospace; text-shadow:0 0 10px rgba(0,232,122,0.3); }
@@ -273,7 +289,7 @@
     <div class="panel"><h3>Open Escalations</h3><div id="dash-escalations" class="activity-scroll" style="max-height:64px"></div></div>
     <div class="panel" style="margin-top:20px"><h3>Recent Activity</h3><div id="dash-audit" class="activity activity-scroll"></div></div>
     <div style="margin-top:20px" class="panel">
-      <h3>&#x25B6; Active Workers</h3>
+      <h3>&#x25B6; Active Sessions</h3>
       <div id="dash-active"></div>
     </div>
     <div style="margin-top:20px" class="panel">
@@ -566,7 +582,7 @@ function renderDashboard() {
     {label:'Queued',        value:s.issues_queued,       color:s.issues_queued>0?'amber':'blue'},
     {label:'Assigned',      value:s.issues_assigned,     color:'blue'},
     {label:'Completed',     value:s.issues_completed,    color:'green'},
-    {label:'Active Workers',value:s.active_workers,      color:'blue'},
+    {label:'Active Sessions',value:s.active_workers,      color:'blue'},
     {label:'Pending Merges',value:s.pending_merges,      color:s.pending_merges>0?'amber':'green'},
     {label:'Escalations',   value:s.open_escalations,    color:s.open_escalations>0?'red':'green'},
     {label:'GH Triage',     value:s.gh_pending_triage||0,color:(s.gh_pending_triage||0)>0?'amber':'blue'},
@@ -579,46 +595,142 @@ function renderDashboard() {
     +'</div>'
   ).join('');
 
-  const activeAgents = DATA.agents.filter(a => a.status === 'active');
-  // Also pick up worktrees whose worker may not have an agent record yet
-  const activeWts = DATA.worktrees.filter(w => w.status==='active'||w.status==='submitted');
-  const seenWorkers = new Set(activeAgents.map(a => a.identity));
-  const orphanWts = activeWts.filter(w => !seenWorkers.has(w.worker_id));
+  // ── Active Sessions tree ──────────────────────────────────────────────────
+  const activeAgents = DATA.agents.filter(a => a.status === 'active' || a.status === 'blocked');
+  const activeWts    = DATA.worktrees.filter(w => w.status==='active'||w.status==='submitted');
+  const seenWorkers  = new Set(activeAgents.map(a => a.identity));
+  const orphanWts    = activeWts.filter(w => !seenWorkers.has(w.worker_id));
   const el = $('dash-active');
+
   if (!activeAgents.length && !orphanWts.length) {
-    el.innerHTML = '<div class="empty">// NO ACTIVE WORKERS //</div>';
+    el.innerHTML = '<div class="empty">// NO ACTIVE SESSIONS //</div>';
   } else {
-    const agentRows = activeAgents.map(a => {
-      const wt = activeWts.find(w => w.worker_id === a.identity);
-      const issueCell = wt ? '<code style="font-size:11px;color:var(--accent)">'+esc(wt.issue_ref)+'</code>' : badge('&mdash;','gray');
-      const phaseCell = wt ? statusBadge(wt.status) : badge('&mdash;','gray');
-      const wtName = wt ? '<span class="mono" style="font-size:10px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:inline-block">'+esc(wt.name)+'</span>' : '&mdash;';
-      return '<tr>'
-        +'<td style="white-space:nowrap">'+agentDot(a.status)+'<strong style="color:var(--text)">'+esc(a.identity)+'</strong></td>'
-        +'<td>'+badge(a.role,'purple')+'</td>'
-        +'<td style="color:var(--accent);font-weight:600">'+esc(a.project||'&mdash;')+'</td>'
-        +'<td>'+issueCell+'</td>'
-        +'<td>'+phaseCell+'</td>'
-        +'<td>'+wtName+'</td>'
-        +'<td style="color:var(--muted)">'+reltime(a.updated_at)+'</td>'
-        +'</tr>';
+    const directors   = activeAgents.filter(a => a.role === 'director');
+    const supervisors = activeAgents.filter(a => a.role === 'supervisor');
+    const workers     = activeAgents.filter(a => a.role === 'worker');
+    const others      = activeAgents.filter(a => !['director','supervisor','worker'].includes(a.role));
+
+    // If no explicit director records, create a virtual one per user_id so the
+    // tree is always rooted — common before register-director.sh is called.
+    const allUsers = [...new Set(activeAgents.map(a => a.user_id))];
+    const dirNodes = directors.length > 0 ? directors :
+      allUsers.map(uid => ({
+        identity: 'director:workflow:'+uid+':01',
+        user_id: uid, role: 'director', status: 'virtual',
+        project: null, parent_identity: null, updated_at: null
+      }));
+
+    function workerNode(w) {
+      const wt = activeWts.find(t => t.worker_id === w.identity);
+      return { w, wt };
+    }
+
+    // Assign supervisors to their director; fall back to user_id match.
+    const tree = dirNodes.map(dir => {
+      const mySups = supervisors.filter(s =>
+        s.parent_identity === dir.identity ||
+        (!s.parent_identity && s.user_id === dir.user_id)
+      );
+      // Workers whose project matches a supervisor → under that supervisor.
+      // Workers with no matching supervisor → directly under the director.
+      const supProjects = new Set(mySups.map(s => s.project).filter(Boolean));
+      const directWorkers = workers.filter(w =>
+        w.user_id === dir.user_id && !supProjects.has(w.project)
+      );
+      return {
+        dir,
+        sups: mySups.map(sup => ({
+          sup,
+          workers: workers
+            .filter(w => w.parent_identity === sup.identity ||
+                         (!w.parent_identity && w.project === sup.project && w.user_id === sup.user_id))
+            .map(workerNode)
+        })),
+        directWorkers: directWorkers.map(workerNode)
+      };
     });
-    const orphanRows = orphanWts.map(w =>
-      '<tr>'
-      +'<td style="white-space:nowrap">'+agentDot('active')+'<span class="mono" style="font-size:11px">'+esc(w.worker_id||'unknown')+'</span></td>'
-      +'<td>'+badge('worker','purple')+'</td>'
-      +'<td style="color:var(--accent)">'+esc((w.worker_id||'').split(':')[1]||'&mdash;')+'</td>'
-      +'<td><code style="font-size:11px;color:var(--accent)">'+esc(w.issue_ref)+'</code></td>'
-      +'<td>'+statusBadge(w.status)+'</td>'
-      +'<td><span class="mono" style="font-size:10px">'+esc(w.name)+'</span></td>'
-      +'<td style="color:var(--muted)">'+reltime(w.updated_at)+'</td>'
-      +'</tr>'
-    );
-    el.innerHTML = '<table><thead><tr>'
-      +'<th>Worker</th><th>Role</th><th>Project</th><th>Issue</th><th>Phase</th><th>Worktree</th><th>Updated</th>'
-      +'</tr></thead><tbody>'
-      +agentRows.concat(orphanRows).join('')
-      +'</tbody></table>';
+
+    function renderAgentRow(a, prefix, idClass) {
+      const dot = agentDot(a.status);
+      const roleTag = badge(a.role, a.role==='director'?'amber':a.role==='supervisor'?'blue':'purple');
+      const projTag = a.project ? '<span style="color:var(--accent);font-size:11px">'+esc(a.project)+'</span>' : '';
+      const ts = a.updated_at ? '<span class="tree-meta">'+reltime(a.updated_at)+'</span>' : '';
+      return '<div class="tree-row">'
+        +'<span class="tree-connector">'+esc(prefix)+'</span>'
+        +dot
+        +'<div class="tree-label">'
+        +'<span class="tree-id '+idClass+'">'+esc(a.identity)+'</span>'
+        +roleTag
+        +projTag
+        +ts
+        +'</div></div>';
+    }
+
+    function renderWorkerRow(wn, prefix) {
+      const { w, wt } = wn;
+      const dot = agentDot(w.status);
+      const roleTag = badge('worker','purple');
+      const projTag = w.project ? '<span style="color:var(--accent);font-size:11px">'+esc(w.project)+'</span>' : '';
+      const issueTag = wt ? '<code class="tree-issue">'+esc(wt.issue_ref)+'</code>' : '';
+      const phase    = wt ? statusBadge(wt.status) : '';
+      const wtTag    = wt ? '<span class="tree-wt">'+esc(wt.name)+'</span>' : '';
+      return '<div class="tree-row">'
+        +'<span class="tree-connector">'+esc(prefix)+'</span>'
+        +dot
+        +'<div class="tree-label">'
+        +'<span class="tree-id tree-id-supervisor">'+esc(w.identity)+'</span>'
+        +roleTag+projTag+issueTag+phase+wtTag
+        +'</div></div>';
+    }
+
+    let html = '<div class="session-tree">';
+
+    tree.forEach((node, di) => {
+      const dirLast = di === tree.length - 1;
+      const dirIdClass = node.dir.status === 'virtual' ? 'tree-id-virtual' : 'tree-id-director';
+      html += renderAgentRow(node.dir, '', dirIdClass);
+
+      const allChildren = [...node.sups, ...node.directWorkers.map(dw => ({_dw: dw}))];
+      allChildren.forEach((child, ci) => {
+        const isLast = ci === allChildren.length - 1;
+        const supPrefix  = isLast ? '  └─ ' : '  ├─ ';
+        const leafPrefix = isLast ? '       └─ ' : '       ├─ ';
+
+        if (child._dw) {
+          html += renderWorkerRow(child._dw, supPrefix);
+        } else {
+          const { sup, workers: ws } = child;
+          html += renderAgentRow(sup, supPrefix, 'tree-id-supervisor');
+          ws.forEach((wn, wi) => {
+            const wLast = wi === ws.length - 1;
+            html += renderWorkerRow(wn, wLast ? leafPrefix : leafPrefix.replace('└','├'));
+          });
+        }
+      });
+    });
+
+    // Orphan worktrees — no agent record yet
+    if (orphanWts.length) {
+      html += '<div class="tree-row"><span class="tree-connector"></span>'
+        +'<span style="color:var(--muted);font-size:11px;font-family:\'IBM Plex Mono\',monospace">'
+        +'⚠ Unregistered worktrees</span></div>';
+      orphanWts.forEach((w, i) => {
+        const isLast = i === orphanWts.length - 1;
+        const prefix = isLast ? '  └─ ' : '  ├─ ';
+        html += '<div class="tree-row">'
+          +'<span class="tree-connector">'+esc(prefix)+'</span>'
+          +agentDot('active')
+          +'<div class="tree-label">'
+          +'<span class="tree-id">'+esc(w.worker_id||'unknown')+'</span>'
+          +'<code class="tree-issue">'+esc(w.issue_ref)+'</code>'
+          +statusBadge(w.status)
+          +'<span class="tree-wt">'+esc(w.name)+'</span>'
+          +'</div></div>';
+      });
+    }
+
+    html += '</div>';
+    el.innerHTML = html;
   }
 
   const open = DATA.escalations.filter(e=>e.resolution_status==='open');

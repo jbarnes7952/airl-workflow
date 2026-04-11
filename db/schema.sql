@@ -6,15 +6,16 @@ PRAGMA foreign_keys=ON;
 
 -- Agent identities: role:project:user:instance
 CREATE TABLE IF NOT EXISTS agents (
-    identity    TEXT NOT NULL,
-    user_id     TEXT NOT NULL DEFAULT 'default',
-    role        TEXT NOT NULL CHECK (role IN ('supervisor','worker','approver','critic','merger')),
-    project     TEXT,
-    status      TEXT NOT NULL DEFAULT 'idle' CHECK (status IN ('idle','active','blocked')),
-    arch        TEXT NOT NULL DEFAULT '',
-    host        TEXT NOT NULL DEFAULT '',
-    created_at  TEXT NOT NULL DEFAULT (datetime('now')),
-    updated_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    identity        TEXT NOT NULL,
+    user_id         TEXT NOT NULL DEFAULT 'default',
+    role            TEXT NOT NULL CHECK (role IN ('director','supervisor','worker','approver','critic','merger')),
+    project         TEXT,
+    status          TEXT NOT NULL DEFAULT 'idle' CHECK (status IN ('idle','active','blocked')),
+    arch            TEXT NOT NULL DEFAULT '',
+    host            TEXT NOT NULL DEFAULT '',
+    parent_identity TEXT,                          -- supervisor's director, worker's supervisor
+    created_at      TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at      TEXT NOT NULL DEFAULT (datetime('now')),
     PRIMARY KEY (identity, user_id)
 );
 
@@ -26,21 +27,22 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 
 -- Issue queue (§6: issue_queue)
 CREATE TABLE IF NOT EXISTS issue_queue (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    project     TEXT NOT NULL,
-    issue_ref   TEXT NOT NULL,
-    user_id     TEXT NOT NULL DEFAULT 'default',
-    title       TEXT NOT NULL,
-    priority    INTEGER NOT NULL DEFAULT 50,
-    status      TEXT NOT NULL DEFAULT 'queued'
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    project         TEXT NOT NULL,
+    issue_ref       TEXT NOT NULL,
+    creator_id      TEXT NOT NULL DEFAULT 'default',  -- AIRL_USER who dispatched the issue
+    worker_user_id  TEXT,                              -- AIRL_USER who picks it up (NULL until assigned)
+    title           TEXT NOT NULL,
+    priority        INTEGER NOT NULL DEFAULT 50,
+    status          TEXT NOT NULL DEFAULT 'queued'
         CHECK (status IN ('queued','assigned','completed','cancelled')),
-    assigned_to TEXT,
+    assigned_to     TEXT,                              -- full worker agent identity string
     arch_constraint TEXT,
     job_type        TEXT NOT NULL DEFAULT 'implement',
     blocked_by      TEXT,
-    created_at  TEXT NOT NULL DEFAULT (datetime('now')),
-    updated_at  TEXT NOT NULL DEFAULT (datetime('now')),
-    UNIQUE (issue_ref, user_id)
+    created_at      TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at      TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (issue_ref, creator_id)
 );
 
 -- Worktree tracking (§6: worktrees)
@@ -161,6 +163,50 @@ CREATE TABLE IF NOT EXISTS version_history (
     approval_spec TEXT NOT NULL,
     issue_ref   TEXT NOT NULL,
     bumped_at   TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- GitHub issue intake pipeline
+-- Issues flow: pending_triage → plan_review → spec_review → dispatched → completed
+CREATE TABLE IF NOT EXISTS gh_issues (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    gh_issue_number INTEGER NOT NULL,
+    gh_repo         TEXT NOT NULL,
+    gh_url          TEXT NOT NULL,
+    title           TEXT NOT NULL,
+    body            TEXT NOT NULL,
+    image_desc      TEXT,             -- AI description of any attached images
+    workflow_stage  TEXT NOT NULL DEFAULT 'pending_triage'
+        CHECK (workflow_stage IN (
+            'pending_triage', 'rejected',
+            'plan_pending',   'plan_review',
+            'spec_pending',   'spec_review',
+            'dispatched',     'in_progress',
+            'completed',      'cancelled'
+        )),
+    project         TEXT,             -- target project (set at triage)
+    priority        INTEGER DEFAULT 50,
+    issue_ref       TEXT,             -- links to issue_queue.issue_ref once dispatched
+    plan_comment_id TEXT,             -- GH comment ID where plan was posted
+    spec_comment_id TEXT,             -- GH comment ID where spec was posted
+    creator_id      TEXT NOT NULL DEFAULT 'default',
+    created_at      TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at      TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (gh_issue_number, gh_repo)
+);
+
+-- GitHub CI failure tracking
+CREATE TABLE IF NOT EXISTS ci_failures (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    repo          TEXT NOT NULL,           -- GitHub slug, e.g. 'owner/AIRL'
+    run_id        TEXT NOT NULL,           -- GitHub Actions run ID
+    head_sha      TEXT NOT NULL,
+    workflow      TEXT NOT NULL,           -- workflow name
+    conclusion    TEXT NOT NULL,           -- 'failure' | 'timed_out' | 'cancelled'
+    issue_ref     TEXT,                    -- dispatched issue ref (NULL until dispatched)
+    log_path      TEXT,                    -- artifacts/ci-failures/<issue-ref>.log
+    detected_at   TEXT NOT NULL DEFAULT (datetime('now')),
+    dispatched_at TEXT,
+    UNIQUE(repo, run_id)
 );
 
 -- DB sequences: replace file-based ID generation (eliminates race conditions)

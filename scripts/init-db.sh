@@ -53,6 +53,97 @@ UPDATE id_sequences SET next_value=$SPEC_COUNT    WHERE sequence_name='SPEC'    
     else
         echo "Migration 003 already applied."
     fi
+    # ── Migration 005: gh_issues table ─────────────────────────────────────────
+    GH_TABLE=$(sqlite3 "$DB" "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='gh_issues';")
+    if [[ "$GH_TABLE" -eq 0 ]]; then
+        echo "Applying migration 005-gh-issues..."
+        sqlite3 "$DB" "
+CREATE TABLE IF NOT EXISTS gh_issues (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    gh_issue_number INTEGER NOT NULL,
+    gh_repo         TEXT NOT NULL,
+    gh_url          TEXT NOT NULL,
+    title           TEXT NOT NULL,
+    body            TEXT NOT NULL,
+    image_desc      TEXT,
+    workflow_stage  TEXT NOT NULL DEFAULT 'pending_triage'
+        CHECK (workflow_stage IN (
+            'pending_triage','rejected','plan_pending','plan_review',
+            'spec_pending','spec_review','dispatched','in_progress',
+            'completed','cancelled'
+        )),
+    project         TEXT,
+    priority        INTEGER DEFAULT 50,
+    issue_ref       TEXT,
+    plan_comment_id TEXT,
+    spec_comment_id TEXT,
+    creator_id      TEXT NOT NULL DEFAULT 'default',
+    created_at      TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at      TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (gh_issue_number, gh_repo)
+);
+INSERT OR IGNORE INTO schema_migrations (version) VALUES ('005-gh-issues');
+"
+        echo "Migration 005 applied."
+    else
+        echo "Migration 005 already applied."
+    fi
+    # ── Migration 004: ci_failures table ────────────────────────────────────────
+    CI_TABLE=$(sqlite3 "$DB" "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='ci_failures';")
+    if [[ "$CI_TABLE" -eq 0 ]]; then
+        echo "Applying migration 004-ci-failures..."
+        sqlite3 "$DB" "
+CREATE TABLE IF NOT EXISTS ci_failures (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    repo          TEXT NOT NULL,
+    run_id        TEXT NOT NULL,
+    head_sha      TEXT NOT NULL,
+    workflow      TEXT NOT NULL,
+    conclusion    TEXT NOT NULL,
+    issue_ref     TEXT,
+    log_path      TEXT,
+    detected_at   TEXT NOT NULL DEFAULT (datetime('now')),
+    dispatched_at TEXT,
+    UNIQUE(repo, run_id)
+);
+INSERT OR IGNORE INTO schema_migrations (version) VALUES ('004-ci-failures');
+"
+        echo "Migration 004 applied."
+    else
+        echo "Migration 004 already applied."
+    fi
+    # ── Migration 006: director role + parent_identity ──────────────────────────
+    # SQLite can't alter CHECK constraints — must recreate the agents table.
+    HAS_DIRECTOR=$(sqlite3 "$DB" "SELECT instr(sql,'director') FROM sqlite_master WHERE type='table' AND name='agents';" 2>/dev/null || echo 0)
+    if [[ "$HAS_DIRECTOR" -eq 0 ]]; then
+        echo "Applying migration 006-director-role..."
+        sqlite3 "$DB" "
+PRAGMA journal_mode=DELETE;
+BEGIN EXCLUSIVE;
+CREATE TABLE agents_v2 (
+    identity        TEXT NOT NULL,
+    user_id         TEXT NOT NULL DEFAULT 'default',
+    role            TEXT NOT NULL CHECK (role IN ('director','supervisor','worker','approver','critic','merger')),
+    project         TEXT,
+    status          TEXT NOT NULL DEFAULT 'idle' CHECK (status IN ('idle','active','blocked')),
+    arch            TEXT NOT NULL DEFAULT '',
+    host            TEXT NOT NULL DEFAULT '',
+    parent_identity TEXT,
+    created_at      TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at      TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (identity, user_id)
+);
+INSERT OR IGNORE INTO agents_v2 (identity, user_id, role, project, status, arch, host, created_at, updated_at)
+    SELECT identity, user_id, role, project, status, arch, host, created_at, updated_at FROM agents;
+DROP TABLE agents;
+ALTER TABLE agents_v2 RENAME TO agents;
+INSERT OR IGNORE INTO schema_migrations (version) VALUES ('006-director-role');
+COMMIT;
+"
+        echo "Migration 006 applied."
+    else
+        echo "Migration 006 already applied."
+    fi
     exit 0
 fi
 
