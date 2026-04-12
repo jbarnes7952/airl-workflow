@@ -8,7 +8,22 @@ DB_PATH="$ROOT_DIR/db/workflow.db"
 DB="$DB_PATH"
 SCHEMA_PATH="$ROOT_DIR/db/schema.sql"
 
+FORCE=0
+for arg in "$@"; do
+    [[ "$arg" == "--force" ]] && FORCE=1
+done
+
 if [[ "${1:-}" == "--reset" ]]; then
+    # Guard: refuse to wipe a DB that has real data unless --force is also passed
+    if [[ -f "$DB_PATH" && "$FORCE" -eq 0 ]]; then
+        ISSUE_COUNT=$(sqlite3 "$DB_PATH" "SELECT COUNT(*) FROM issue_queue;" 2>/dev/null || echo 0)
+        AGENT_COUNT=$(sqlite3 "$DB_PATH" "SELECT COUNT(*) FROM agents WHERE status='active';" 2>/dev/null || echo 0)
+        if [[ "$ISSUE_COUNT" -gt 0 || "$AGENT_COUNT" -gt 0 ]]; then
+            echo "ERROR: DB has live data ($ISSUE_COUNT issues, $AGENT_COUNT active agents)." >&2
+            echo "       Pass --force to wipe anyway: init-db.sh --reset --force" >&2
+            exit 1
+        fi
+    fi
     echo "Resetting database..."
     rm -f "$DB_PATH" "$DB_PATH-journal" "$DB_PATH-wal"
 fi
