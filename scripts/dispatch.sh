@@ -105,7 +105,7 @@ if [[ -n "$ACTIVE" ]]; then
     echo "Error: Worker '$ACTIVE' is already active for project '$PROJECT'."
     echo "Queue the issue and wait, or check if the Worker is blocked."
     # Still add to queue but don't assign
-    sqlite3 "$DB" "INSERT INTO issue_queue (project, issue_ref, creator_id, title, priority, arch_constraint, job_type, blocked_by) VALUES ('$PROJECT', '$ISSUE_REF', '$AIRL_USER', '$TITLE', $PRIORITY, $ARCH_CONSTRAINT_VAL, '$JOB_TYPE', $BLOCKED_BY_VAL);"
+    sqlite3 "$DB" "INSERT OR IGNORE INTO issue_queue (project, issue_ref, creator_id, title, priority, arch_constraint, job_type, blocked_by) VALUES ('$PROJECT', '$ISSUE_REF', '$AIRL_USER', '$TITLE', $PRIORITY, $ARCH_CONSTRAINT_VAL, '$JOB_TYPE', $BLOCKED_BY_VAL);"
     echo "Issue '$ISSUE_REF' queued (not assigned — active Worker exists)."
     exit 0
 fi
@@ -118,25 +118,30 @@ WORKER_ID="worker:$(echo "$PROJECT" | tr '[:upper:]' '[:lower:]'):${AIRL_USER}:$
 bash "$SCRIPT_DIR/verify-g3.sh" "$WORKER_ID" "$PROJECT"
 
 # Atomically: register agent, assign issue, activate worker
-EXISTING_ISSUE=$(sqlite3 "$DB" "SELECT issue_ref FROM issue_queue WHERE issue_ref='$ISSUE_REF' AND creator_id='$AIRL_USER';")
+if [[ -n "${DIRECTOR_ID:-}" ]]; then
+    PARENT_VAL="'${DIRECTOR_ID//\'/\'\'}'"
+else
+    PARENT_VAL="NULL"
+fi
+EXISTING_ISSUE=$(sqlite3 "$DB" "SELECT issue_ref FROM issue_queue WHERE issue_ref='$ISSUE_REF' AND project='$PROJECT';")
 if [[ -n "$EXISTING_ISSUE" ]]; then
     db_write_exec "$DB" "
         BEGIN EXCLUSIVE;
         INSERT OR IGNORE INTO agents (identity, role, project, user_id, arch, host, parent_identity)
-            VALUES ('$WORKER_ID', 'worker', '$PROJECT', '$AIRL_USER', '$AIRL_ARCH', '$AIRL_HOST', ${DIRECTOR_ID:+\'$DIRECTOR_ID\'});
+            VALUES ('$WORKER_ID', 'worker', '$PROJECT', '$AIRL_USER', '$AIRL_ARCH', '$AIRL_HOST', $PARENT_VAL);
         UPDATE agents SET status='active', updated_at=datetime('now')
             WHERE identity='$WORKER_ID' AND user_id='$AIRL_USER';
         UPDATE issue_queue SET status='assigned', assigned_to='$WORKER_ID', worker_user_id='$AIRL_USER', updated_at=datetime('now')
-            WHERE issue_ref='$ISSUE_REF' AND creator_id='$AIRL_USER';
+            WHERE issue_ref='$ISSUE_REF' AND project='$PROJECT';
         COMMIT;"
 else
     db_write_exec "$DB" "
         BEGIN EXCLUSIVE;
         INSERT OR IGNORE INTO agents (identity, role, project, user_id, arch, host, parent_identity)
-            VALUES ('$WORKER_ID', 'worker', '$PROJECT', '$AIRL_USER', '$AIRL_ARCH', '$AIRL_HOST', ${DIRECTOR_ID:+\'$DIRECTOR_ID\'});
+            VALUES ('$WORKER_ID', 'worker', '$PROJECT', '$AIRL_USER', '$AIRL_ARCH', '$AIRL_HOST', $PARENT_VAL);
         UPDATE agents SET status='active', updated_at=datetime('now')
             WHERE identity='$WORKER_ID' AND user_id='$AIRL_USER';
-        INSERT INTO issue_queue (project, issue_ref, creator_id, worker_user_id, title, priority, status, assigned_to, arch_constraint, job_type, blocked_by)
+        INSERT OR IGNORE INTO issue_queue (project, issue_ref, creator_id, worker_user_id, title, priority, status, assigned_to, arch_constraint, job_type, blocked_by)
             VALUES ('$PROJECT', '$ISSUE_REF', '$AIRL_USER', '$AIRL_USER', '$TITLE', $PRIORITY, 'assigned', '$WORKER_ID', $ARCH_CONSTRAINT_VAL, '$JOB_TYPE', $BLOCKED_BY_VAL);
         COMMIT;"
 fi
@@ -149,6 +154,14 @@ WORKTREE_NAME="${AIRL_USER}:worker:$(echo "$PROJECT" | tr '[:upper:]' '[:lower:]
 sqlite3 "$DB" "INSERT INTO worktrees (name, user_id, repo, issue_ref, worker_id) VALUES ('$WORKTREE_NAME', '$AIRL_USER', '$REPO_PATH', '$ISSUE_REF', '$WORKER_ID');"
 
 bash "$SCRIPT_DIR/audit-log.sh" "supervisor:workflow:01" "dispatch" "$ISSUE_REF" "Dispatched to $WORKER_ID ($PROJECT, priority $PRIORITY)"
+
+# Slack notification
+if [[ -n "${SLACK_NOTIFY_ENABLED:-}" ]]; then
+    source "$SCRIPT_DIR/lib/slack-notify.sh" 2>/dev/null || true
+    _TITLE_ESC="${TITLE//\"/\\\"}"
+    slack_notify "dispatch" \
+        "{\"issue_ref\":\"$ISSUE_REF\",\"project\":\"$PROJECT\",\"worker_id\":\"$WORKER_ID\",\"priority\":$PRIORITY,\"title\":\"$_TITLE_ESC\"}"
+fi
 
 echo "=== Dispatch Summary ==="
 echo "Issue:    $ISSUE_REF — $TITLE"

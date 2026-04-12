@@ -42,7 +42,7 @@ CREATE TABLE IF NOT EXISTS issue_queue (
     blocked_by      TEXT,
     created_at      TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at      TEXT NOT NULL DEFAULT (datetime('now')),
-    UNIQUE (issue_ref, creator_id)
+    UNIQUE (issue_ref, project)
 );
 
 -- Worktree tracking (§6: worktrees)

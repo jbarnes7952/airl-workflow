@@ -29,6 +29,10 @@ TEST_RESULTS="$4"
 BUMP_TYPE="$5"
 G3_VERIFIED="${6:-}"
 
+# Extract project name (lowercase) from worker identity for SQL filtering.
+# Worker ID format: worker:{project_lower}:{user}:{arch}:{instance}
+WORKER_PROJECT_LOWER=$(echo "$WORKER_ID" | cut -d: -f2)
+
 # Validate bump type
 case "$BUMP_TYPE" in
     patch|minor|major) ;;
@@ -46,15 +50,15 @@ if [[ "$WORKER_STATUS" != "active" ]]; then
     exit 1
 fi
 
-# Validate issue is assigned to this Worker
-ASSIGNED=$(sqlite3 "$DB" "SELECT assigned_to FROM issue_queue WHERE issue_ref='$ISSUE_REF' AND user_id='$AIRL_USER';")
+# Validate issue is assigned to this Worker (filter by project to avoid issue_ref collision across projects)
+ASSIGNED=$(sqlite3 "$DB" "SELECT assigned_to FROM issue_queue WHERE issue_ref='$ISSUE_REF' AND LOWER(project)='$WORKER_PROJECT_LOWER' AND worker_user_id='$AIRL_USER';")
 if [[ "$ASSIGNED" != "$WORKER_ID" ]]; then
     echo "Error: Issue '$ISSUE_REF' is not assigned to '$WORKER_ID' (assigned to: $ASSIGNED)."
     exit 1
 fi
 
 # Get issue and worktree details
-PROJECT=$(sqlite3 "$DB" "SELECT project FROM issue_queue WHERE issue_ref='$ISSUE_REF' AND user_id='$AIRL_USER';")
+PROJECT=$(sqlite3 "$DB" "SELECT project FROM issue_queue WHERE issue_ref='$ISSUE_REF' AND LOWER(project)='$WORKER_PROJECT_LOWER' AND worker_user_id='$AIRL_USER';")
 REPO=$(sqlite3 "$DB" "SELECT repo FROM worktrees WHERE issue_ref='$ISSUE_REF' AND worker_id='$WORKER_ID' AND user_id='$AIRL_USER';")
 WORKTREE=$(sqlite3 "$DB" "SELECT name FROM worktrees WHERE issue_ref='$ISSUE_REF' AND worker_id='$WORKER_ID' AND user_id='$AIRL_USER';")
 
@@ -112,6 +116,13 @@ $TEST_RESULTS
 EOF
 
 bash "$SCRIPT_DIR/audit-log.sh" "$WORKER_ID" "submit" "$ISSUE_REF" "Submitted as $SUBMISSION_ID"
+
+# Slack notification
+if [[ -n "${SLACK_NOTIFY_ENABLED:-}" ]]; then
+    source "$SCRIPT_DIR/lib/slack-notify.sh" 2>/dev/null || true
+    slack_notify "submit" \
+        "{\"submission_id\":\"$SUBMISSION_ID\",\"worker_id\":\"$WORKER_ID\",\"issue_ref\":\"$ISSUE_REF\",\"project\":\"$PROJECT\"}"
+fi
 
 echo "=== Submission Recorded ==="
 echo "Submission: $SUBMISSION_ID"
