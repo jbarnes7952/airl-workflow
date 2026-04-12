@@ -63,8 +63,11 @@ For trivial tasks ("fix typo in CairLI README"), skip the formal spec and implem
    - If g3 is not available, dispatch fails — build g3 first via `cd ~/repos/AIRL && bash scripts/build-g3.sh`
    - Check compliance history: `query.sh compiler-checks`
 4. Run `dispatch.sh <project> <issue-ref> <title> [priority]`
-5. **Single issue:** implement directly — no Worker spawn needed
-6. **Multiple independent issues:** spawn one Worker per issue in parallel via `Agent(model: "sonnet", ...)`
+5. **Single issue OR single file:** implement directly — no Worker spawn needed
+6. **Multiple independent files/modules (≥ 2 with no compile dependency between them):** spawn parallel Workers — one per independent unit — via `Agent(model: "sonnet", ...)`. Do NOT do parallel work sequentially yourself.
+   - Each Worker gets: repo path, its specific file(s) to implement, worktree name, build+test instructions, and workflow script commands
+   - Worker commits to its own branch; Supervisor reviews each and squash-merges when all pass Critic
+   - Rule of thumb: if you'd naturally say "I'll do A, then B, then C" and A doesn't affect B's compile, that's a spawn candidate
 7. For `repos/AIRL` (direct or via Worker): follow the three-stage build protocol (§2.3)
 
 ## State Queries
