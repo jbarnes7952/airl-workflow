@@ -77,7 +77,7 @@ The Critic will re-review the updated submission.
 EOF
 
 # Update submission artifact
-sed -i "s/- \[ \] Decision: _(pending)_/- [x] Decision: FIX REQUEST ($REQUEST_ID)/" "$ARTIFACT_PATH"
+sedi "s/- \[ \] Decision: _(pending)_/- [x] Decision: FIX REQUEST ($REQUEST_ID)/" "$ARTIFACT_PATH"
 
 bash "$SCRIPT_DIR/audit-log.sh" "approver:workflow:01" "fix-request" "$REQUEST_ID" "Fix request for $WORKER_ID on $ISSUE_REF"
 

@@ -54,7 +54,7 @@ echo ""
 # Update state: mark as failed, re-open issue, reactivate worker
 sqlite3 "$DB" <<SQL
 UPDATE approval_specs SET merge_status='failed' WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';
-UPDATE issue_queue SET status='assigned', updated_at=datetime('now') WHERE issue_ref='$ISSUE_REF' AND user_id='$AIRL_USER';
+UPDATE issue_queue SET status='assigned', updated_at=datetime('now') WHERE issue_ref='$ISSUE_REF' AND creator_id='$AIRL_USER';
 SQL
 
 # Log the revert as an audit event

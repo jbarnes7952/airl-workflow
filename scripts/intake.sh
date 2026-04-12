@@ -97,7 +97,7 @@ CREATED_ISSUES=""
 if [[ ${#ISSUES[@]} -gt 0 && -n "$PROJECT" ]]; then
     for issue_title in "${ISSUES[@]}"; do
         # Generate issue ref from spec ID (per-user to avoid cross-user collisions)
-        ISSUE_NUM=$(sqlite3 "$DB" "SELECT COALESCE(MAX(CAST(SUBSTR(issue_ref, 7) AS INTEGER)), 0) + 1 FROM issue_queue WHERE user_id='$AIRL_USER';")
+        ISSUE_NUM=$(sqlite3 "$DB" "SELECT COALESCE(MAX(CAST(SUBSTR(issue_ref, 7) AS INTEGER)), 0) + 1 FROM issue_queue WHERE creator_id='$AIRL_USER';")
         ISSUE_REF=$(printf "issue-%03d" "$ISSUE_NUM")
 
         # Determine priority
@@ -109,7 +109,7 @@ if [[ ${#ISSUES[@]} -gt 0 && -n "$PROJECT" ]]; then
             P=50
         fi
 
-        sqlite3 "$DB" "INSERT INTO issue_queue (project, issue_ref, user_id, title, priority) VALUES ('$PROJECT', '$ISSUE_REF', '$AIRL_USER', '$issue_title', $P);"
+        sqlite3 "$DB" "INSERT INTO issue_queue (project, issue_ref, creator_id, title, priority) VALUES ('$PROJECT', '$ISSUE_REF', '$AIRL_USER', '$issue_title', $P);"
         CREATED_ISSUES="$CREATED_ISSUES\n  - $ISSUE_REF: $issue_title (priority $P)"
     done
 fi

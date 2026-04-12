@@ -21,9 +21,9 @@ fi
 
 sqlite3 "$DB" "
 BEGIN EXCLUSIVE;
-INSERT OR IGNORE INTO agents (identity, user_id, role, status, arch, host)
-    VALUES ('$IDENTITY', '$AIRL_USER', 'director', 'active', '$AIRL_ARCH', '$AIRL_HOST');
-UPDATE agents SET status='active', updated_at=datetime('now')
+INSERT OR IGNORE INTO agents (identity, user_id, role, status, arch, host, heartbeat_at)
+    VALUES ('$IDENTITY', '$AIRL_USER', 'director', 'active', '$AIRL_ARCH', '$AIRL_HOST', datetime('now'));
+UPDATE agents SET status='active', heartbeat_at=datetime('now'), updated_at=datetime('now')
     WHERE identity='$IDENTITY' AND user_id='$AIRL_USER';
 COMMIT;
 "

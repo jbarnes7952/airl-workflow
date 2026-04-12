@@ -45,8 +45,8 @@ G3_DISPLAY=$(grep '| g3_verified' "$ARTIFACT_PATH" | awk -F'|' '{print $3}' | xa
 BUMP_TYPE=$(grep '| bump_type' "$ARTIFACT_PATH" | awk -F'|' '{print $3}' | xargs)
 
 # Extract summary and test results from artifact
-SUMMARY=$(sed -n '/^## Summary$/,/^## /{/^## Summary$/d;/^## /d;p}' "$ARTIFACT_PATH" | sed '/^$/d')
-TEST_RESULTS=$(sed -n '/^## Test Results$/,/^## /{/^## Test Results$/d;/^## /d;p}' "$ARTIFACT_PATH" | sed '/^$/d')
+SUMMARY=$(extract_section "$ARTIFACT_PATH" "## Summary")
+TEST_RESULTS=$(extract_section "$ARTIFACT_PATH" "## Test Results")
 
 # Handle g3_verified for DB
 if [[ "$G3_DISPLAY" == "N/A"* ]]; then
@@ -118,8 +118,8 @@ EOF
 sqlite3 "$DB" "UPDATE approval_specs SET artifact_path='$APPROVAL_PATH' WHERE spec_id='$SPEC_ID';"
 
 # Update submission artifact
-sed -i "s/- \[ \] Approver checklist complete/- [x] Approver checklist complete/" "$ARTIFACT_PATH"
-sed -i "s/- \[ \] Decision: _(pending)_/- [x] Decision: APPROVED ($SPEC_ID)/" "$ARTIFACT_PATH"
+sedi "s/- \[ \] Approver checklist complete/- [x] Approver checklist complete/" "$ARTIFACT_PATH"
+sedi "s/- \[ \] Decision: _(pending)_/- [x] Decision: APPROVED ($SPEC_ID)/" "$ARTIFACT_PATH"
 
 bash "$SCRIPT_DIR/audit-log.sh" "approver:workflow:01" "approve" "$SPEC_ID" "Approved $ISSUE_REF ($CRITIC_STATUS)"
 

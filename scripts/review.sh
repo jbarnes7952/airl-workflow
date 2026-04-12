@@ -77,8 +77,15 @@ EOF
 
 bash "$SCRIPT_DIR/audit-log.sh" "critic:workflow:01" "review" "$SUBMISSION_ID" "Critic status: $CRITIC_STATUS"
 
+# Slack notification — only for blocked (approved reviews are low-signal noise)
+if [[ -n "${SLACK_NOTIFY_ENABLED:-}" && "$CRITIC_STATUS" == "blocked" ]]; then
+    source "$SCRIPT_DIR/lib/slack-notify.sh" 2>/dev/null || true
+    slack_notify "critic_block" \
+        "{\"submission_id\":\"$SUBMISSION_ID\",\"critic_status\":\"$CRITIC_STATUS\"}"
+fi
+
 # Update submission artifact with review status
-sed -i "s/- \[ \] Critic review complete/- [x] Critic review complete ($CRITIC_STATUS)/" "$ARTIFACT_PATH"
+sedi "s/- \[ \] Critic review complete/- [x] Critic review complete ($CRITIC_STATUS)/" "$ARTIFACT_PATH"
 
 echo "=== Review Recorded ==="
 echo "Submission:    $SUBMISSION_ID"

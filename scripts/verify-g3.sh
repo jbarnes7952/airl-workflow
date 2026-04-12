@@ -12,6 +12,15 @@ ROOT_DIR="$(dirname "$SCRIPT_DIR")"
 DB="$ROOT_DIR/db/workflow.db"
 source "$SCRIPT_DIR/lib/user.sh"
 
+# macOS ships without GNU timeout; use gtimeout (brew install coreutils) or a passthrough.
+if [[ "$(uname -s)" == "Darwin" ]] && ! command -v timeout >/dev/null 2>&1; then
+    if command -v gtimeout >/dev/null 2>&1; then
+        timeout() { gtimeout "$@"; }
+    else
+        timeout() { local _t="$1"; shift; "$@"; }
+    fi
+fi
+
 if [[ $# -lt 2 ]]; then
     echo "Usage: verify-g3.sh <worker-id> <project>"
     exit 1

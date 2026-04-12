@@ -37,12 +37,15 @@ for attempt in $(seq 1 $MAX_ATTEMPTS); do
         FROM issue_queue iq
         WHERE iq.status='queued'
           AND (iq.arch_constraint IS NULL OR iq.arch_constraint='$AIRL_ARCH')
-          AND NOT EXISTS (
-              SELECT 1 FROM agents a
-              WHERE a.project = iq.project
-                AND a.role = 'worker'
-                AND a.status = 'active'
-                AND a.arch = '$AIRL_ARCH'
+          AND (
+              iq.job_type = 'verify'
+              OR NOT EXISTS (
+                  SELECT 1 FROM agents a
+                  WHERE a.project = iq.project
+                    AND a.role = 'worker'
+                    AND a.status = 'active'
+                    AND a.arch = '$AIRL_ARCH'
+              )
           )
           AND (iq.blocked_by IS NULL OR EXISTS (
               SELECT 1 FROM issue_queue dep
@@ -79,7 +82,7 @@ for attempt in $(seq 1 $MAX_ATTEMPTS); do
     fi
 
     IFS='|' read -r ISSUE_ID ISSUE_REF PROJECT <<< "$CANDIDATE"
-    PROJECT_LOWER="${PROJECT,,}"
+    PROJECT_LOWER="$(echo "$PROJECT" | tr '[:upper:]' '[:lower:]')"
     WORKER_ID="worker:${PROJECT_LOWER}:${AIRL_USER}:${AIRL_ARCH}:01"
     REPO_PATH="$HOME/repos/$PROJECT"
 
@@ -95,7 +98,7 @@ for attempt in $(seq 1 $MAX_ATTEMPTS); do
     db_write_exec "$DB" "
         BEGIN EXCLUSIVE;
         UPDATE issue_queue
-            SET status='assigned', assigned_to='$WORKER_ID', updated_at=datetime('now')
+            SET status='assigned', assigned_to='$WORKER_ID', worker_user_id='$AIRL_USER', updated_at=datetime('now')
             WHERE id=$ISSUE_ID AND status='queued';
         INSERT OR IGNORE INTO agents (identity, role, project, user_id, arch, host)
             VALUES ('$WORKER_ID', 'worker', '$PROJECT', '$AIRL_USER', '$AIRL_ARCH', '$AIRL_HOST');

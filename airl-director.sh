@@ -53,7 +53,29 @@ if [[ -n "${AIRL_AUTOPICKUP_HINT:-}" ]]; then
     export AIRL_AUTOPICKUP_HINT
 fi
 
-exec claude --permission-mode auto \
+# Register this session as active
+DIRECTOR_ID="director:workflow:${AIRL_USER}:01"
+export DIRECTOR_ID
+bash "$SCRIPT_DIR/scripts/register-director.sh" "$DIRECTOR_ID"
+
+# Background heartbeat — updates heartbeat_at every 30s while session is alive
+(while true; do
+    sleep 30
+    sqlite3 "$SCRIPT_DIR/db/workflow.db" \
+        "UPDATE agents SET heartbeat_at=datetime('now'), updated_at=datetime('now')
+         WHERE identity='$DIRECTOR_ID' AND status='active';" 2>/dev/null || true
+done) &
+HB_PID=$!
+
+# Cleanup on exit (crash or clean): kill heartbeat, mark director idle
+_director_cleanup() {
+    kill "$HB_PID" 2>/dev/null || true
+    bash "$SCRIPT_DIR/scripts/unregister-director.sh" "$DIRECTOR_ID" 2>/dev/null || true
+}
+trap _director_cleanup EXIT
+
+# Launch director (no exec so the EXIT trap fires when claude exits)
+claude --permission-mode auto \
   --allowedTools "Bash(*) Edit Read Write Glob Grep Agent" \
   --append-system-prompt-file "$SCRIPT_DIR/agents/director.md" \
   --name "director:workflow:${AIRL_USER}"

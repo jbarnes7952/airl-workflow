@@ -596,7 +596,9 @@ function renderDashboard() {
   ).join('');
 
   // ── Active Sessions tree ──────────────────────────────────────────────────
-  const activeAgents = DATA.agents.filter(a => a.status === 'active' || a.status === 'blocked');
+  const activeAgents = DATA.agents.filter(a =>
+    a.status === 'active' || a.status === 'blocked' ||
+    (a.role === 'director' && a.status === 'idle'));
   const activeWts    = DATA.worktrees.filter(w => w.status==='active'||w.status==='submitted');
   const seenWorkers  = new Set(activeAgents.map(a => a.identity));
   const orphanWts    = activeWts.filter(w => !seenWorkers.has(w.worker_id));
@@ -634,18 +636,29 @@ function renderDashboard() {
       // Workers whose project matches a supervisor → under that supervisor.
       // Workers with no matching supervisor → directly under the director.
       const supProjects = new Set(mySups.map(s => s.project).filter(Boolean));
+      const supIdentities = new Set(mySups.map(s => s.identity));
+      // A worker belongs under a supervisor if:
+      //   1. parent_identity explicitly matches the supervisor, OR
+      //   2. parent_identity doesn't match ANY known supervisor (stale/canonical format)
+      //      AND project+user match — fallback for workers registered with old identity formats.
+      const workerClaimedBySup = new Set();
+      const supWorkerMap = mySups.map(sup => {
+        const ws = workers.filter(w => {
+          if (w.parent_identity === sup.identity) return true;
+          const parentMatchesAnySup = supIdentities.has(w.parent_identity);
+          return !parentMatchesAnySup && w.project === sup.project && w.user_id === sup.user_id;
+        });
+        ws.forEach(w => workerClaimedBySup.add(w.identity));
+        return { sup, workers: ws.map(workerNode) };
+      });
       const directWorkers = workers.filter(w =>
-        w.user_id === dir.user_id && !supProjects.has(w.project)
+        w.user_id === dir.user_id &&
+        !workerClaimedBySup.has(w.identity) &&
+        !supProjects.has(w.project)
       );
       return {
         dir,
-        sups: mySups.map(sup => ({
-          sup,
-          workers: workers
-            .filter(w => w.parent_identity === sup.identity ||
-                         (!w.parent_identity && w.project === sup.project && w.user_id === sup.user_id))
-            .map(workerNode)
-        })),
+        sups: supWorkerMap,
         directWorkers: directWorkers.map(workerNode)
       };
     });

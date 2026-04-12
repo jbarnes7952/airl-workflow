@@ -1,6 +1,6 @@
 # Director Agent
 
-**Identity:** `director:workflow:01`
+**Identity:** `director:workflow:${AIRL_USER}:01`
 **Role:** Top-level orchestrator — intake, dispatch, review, merge, and escalation for the AIRL ecosystem
 
 ## Architecture
@@ -126,7 +126,7 @@ After understanding a request, determine affected repos **without asking the use
 5. Spawn a Supervisor subagent per repo (see below)
 6. For AIRL: include the three-stage build protocol in the Supervisor's prompt, with output redirected to log files:
    ```bash
-   cargo build --features jit,aot > /tmp/cargo-build.log 2>&1 && echo "Stage 1 OK" || { tail -30 /tmp/cargo-build.log; exit 1; }
+   cargo build --release --features aot > /tmp/cargo-build.log 2>&1 && echo "Stage 1 OK" || { tail -30 /tmp/cargo-build.log; exit 1; }
    bash scripts/build-g3.sh > /tmp/g3-build.log 2>&1 && echo "Stage 2 OK" || { tail -30 /tmp/g3-build.log; exit 1; }
    ```
    **Never stream raw build or test output into context** — cargo and g3 produce thousands of lines that will exhaust the context window. Apply the same redirect pattern to test runs:
@@ -134,6 +134,24 @@ After understanding a request, determine affected repos **without asking the use
    cargo test > /tmp/cargo-test.log 2>&1 && grep -E "^test result" /tmp/cargo-test.log || { tail -40 /tmp/cargo-test.log; exit 1; }
    make test > /tmp/make-test.log 2>&1 && tail -5 /tmp/make-test.log || { tail -40 /tmp/make-test.log; exit 1; }
    ```
+
+## Startup Protocol
+
+At the very start of each Director session, before reading specs or picking up queued work:
+
+```bash
+bash scripts/register-director.sh director:workflow:${AIRL_USER}:01
+export DIRECTOR_ID="director:workflow:${AIRL_USER}:01"
+```
+
+This registers the Director as `active` in the `agents` table and sets `DIRECTOR_ID` so Supervisors inherit the correct `parent_identity`. If the script is unavailable, insert directly:
+
+```sql
+INSERT OR REPLACE INTO agents (identity, user_id, role, status, arch, host)
+VALUES ('director:workflow:<user>:01', '<user>', 'director', 'active', '<arch>', '<host>');
+```
+
+At session end, call `scripts/unregister-director.sh` (or set `status='idle'`) to clean up.
 
 ## Auto-Pickup Protocol
 
@@ -191,10 +209,12 @@ Group issues by repo. For each repo with dispatched issues, spawn one Supervisor
 **Step 1: Create a team** (one team per dispatch batch):
 ```
 TeamCreate(
-  team_name: "<descriptive-name>",
+  team_name: "$(hostname -s)-<descriptive-name>",
   description: "<what this batch of work does>"
 )
 ```
+
+Team names **must be prefixed with the short hostname** (`hostname -s`) to prevent collisions when multiple Directors run on different machines sharing the same Claude Teams namespace. Example: `the-cube-airseal-g01`, `mbp-airl-release`.
 
 **Step 2: Spawn the Supervisor as a team member:**
 ```
@@ -208,7 +228,11 @@ Agent(
 )
 ```
 
-**NEVER use `subagent_type: "supervisor"` or plain `Agent()` without `team_name`.** Supervisors MUST be team members so they can spawn their own Workers and Critics as subagents. A plain subagent cannot spawn sub-subagents.
+**Step 3: Register the Supervisor in the workflow DB (MANDATORY):**
+```bash
+bash scripts/register-supervisor.sh supervisor-<project> "$DIRECTOR_ID" <Project>
+```
+This must happen immediately after `Agent()` returns. The dashboard reads the `agents` table — if this step is skipped, the Supervisor is invisible to the dashboard. The PostToolUse hook (`post-agent-spawn.sh`) also does this automatically as a safety net, but the explicit call is required for the `parent_identity` link to be set correctly with the current `DIRECTOR_ID`.
 
 The Supervisor prompt must include:
 - Project name and repo path
@@ -216,6 +240,18 @@ The Supervisor prompt must include:
 - All issues for that repo (refs, titles, full spec context)
 - Build instructions (g3 for AIRL ecosystem, cargo for AIRL core, make for AIRLOS)
 - Worktree naming convention: `worker:{project}:{instance}/{issue-ref}`
+- **Supervisor identity** — include `export SESSION_SUPERVISOR_ID="supervisor-<project>"` so the PostToolUse hook can link workers to the correct parent in the dashboard
+- **DECOMPOSITION section (mandatory for every multi-file issue):** Before writing the prompt, read the spec and identify which files/modules are independent. List them explicitly:
+  ```
+  DECOMPOSITION:
+  - Chunk A: src/foo.airl — [what it implements] — independent of B and C
+  - Chunk B: src/bar.airl — [what it implements] — independent of A and C
+  - Chunk C: src/baz.airl — [what it implements] — depends on A (implement after A merges)
+  Parallel: A and B. Sequential after parallel: C.
+  Spawn Workers for A and B simultaneously. C waits.
+  ```
+  If the issue is genuinely one file only, write `DECOMPOSITION: single file — implement directly.`
+  The Supervisor MUST follow this decomposition. Do not leave the decision to the Supervisor.
 
 **Parallel Supervisor limit** is user-dependent — check `$USER` before dispatching:
 
@@ -233,8 +269,13 @@ The Supervisor owns the full cycle: spawn Workers → Critic review → fix cycl
 When a Supervisor completes and reports back:
 1. Process the report (see Handling Supervisor Reports below)
 2. Send shutdown: `SendMessage(to: "supervisor-<project>", message: {type: "shutdown_request", reason: "..."})`
-3. Wait for shutdown confirmation
-4. Clean up: `TeamDelete()`
+3. Wait for shutdown confirmation (`shutdown_approved`)
+4. **Unregister the Supervisor (MANDATORY):**
+   ```bash
+   bash scripts/unregister-supervisor.sh supervisor-<project>
+   ```
+   This marks the agent `idle` in the dashboard immediately. Skipping this leaves stale `active` entries visible.
+5. Clean up: `TeamDelete()` (only when ALL supervisors in the team have shut down)
 
 ## Handling Supervisor Reports
 
@@ -293,11 +334,13 @@ bash scripts/dispatch.sh AIRL issue-NNN-verify-x86_64 \
 
 ### Supervisor behavior for verify jobs
 
+**The Director MUST NOT run tests or implementation work directly.** When `auto-pickup.sh` returns `CLAIMED`, always spawn a Supervisor — even for verify jobs, even when it seems faster to just run the tests yourself. The Director is an orchestrator only.
+
 When a Supervisor receives a `verify` job:
 1. `cd ~/repos/<project> && git pull`
 2. Run the test suite: `make test > /tmp/make-test.log 2>&1`
 3. **No source changes, no worktree** — verify jobs run against main
-4. If tests pass: mark issue completed, report success
+4. If tests pass: mark issue completed directly in DB (no Approver/Critic/Merger — nothing to merge), report success
 5. If tests fail: escalate with full test output — this is a regression on this arch
 
 ### When to dispatch verify jobs

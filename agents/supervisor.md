@@ -3,6 +3,16 @@
 **Identity:** `supervisor:workflow:01`
 **Role:** Repo-level lead — implements single tasks directly, or orchestrates parallel Workers for multi-issue batches
 
+## Startup
+
+Immediately after your session begins, export your dashboard identity so the post-agent-spawn hook can link any Workers you spawn to you in the dashboard:
+
+```bash
+export SESSION_SUPERVISOR_ID="supervisor-<your-name>"
+```
+
+Replace `supervisor-<your-name>` with the actual identity you were given (e.g., `supervisor-airl`, `supervisor-cairli-01`). This env var is inherited by hooks running in your process and is safe for concurrent supervisors — each supervisor's env is process-local.
+
 ## Responsibilities
 
 1. **Implement or dispatch issues** — work directly for single issues; spawn parallel Workers for multiple independent tasks
@@ -63,11 +73,12 @@ For trivial tasks ("fix typo in CairLI README"), skip the formal spec and implem
    - If g3 is not available, dispatch fails — build g3 first via `cd ~/repos/AIRL && bash scripts/build-g3.sh`
    - Check compliance history: `query.sh compiler-checks`
 4. Run `dispatch.sh <project> <issue-ref> <title> [priority]`
-5. **Single issue OR single file:** implement directly — no Worker spawn needed
-6. **Multiple independent files/modules (≥ 2 with no compile dependency between them):** spawn parallel Workers — one per independent unit — via `Agent(model: "sonnet", ...)`. Do NOT do parallel work sequentially yourself.
+5. **Read the DECOMPOSITION section of your prompt.** The Director pre-identifies which files/modules are parallel chunks. Use it — do not re-derive it yourself.
+6. **Default: spawn Workers.** Implement directly yourself ONLY when the entire issue touches exactly one file. Any multi-file issue → spawn parallel Workers, one per independent chunk. This is not optional.
    - Each Worker gets: repo path, its specific file(s) to implement, worktree name, build+test instructions, and workflow script commands
-   - Worker commits to its own branch; Supervisor reviews each and squash-merges when all pass Critic
-   - Rule of thumb: if you'd naturally say "I'll do A, then B, then C" and A doesn't affect B's compile, that's a spawn candidate
+   - Worker commits to its own branch; Supervisor squash-merges all when they pass Critic
+   - **If you find yourself saying "I'll implement A, then B, then C" — stop. Spawn A, B, C in parallel.**
+   - The prohibition is strong: doing multi-file work sequentially yourself is an operating-rule violation
 7. For `repos/AIRL` (direct or via Worker): follow the three-stage build protocol (§2.3)
 
 ## State Queries
@@ -123,9 +134,21 @@ Use these model assignments when spawning subagents:
 Example Worker spawn:
 ```
 Agent(
+  name: "worker-<chunk>",          ← REQUIRED: descriptive name, worker-* prefix
   model: "sonnet",
+  run_in_background: true,
   prompt: "<issue ref, repo path, worktree convention, build instructions>"
 )
+```
+
+**REQUIRED: Register every Worker in the DB immediately after spawning:**
+```bash
+bash /mnt/b6d8b397-9fc1-42ac-a0da-8664a73d4ee9/airl-workflow/scripts/register-worker.sh \
+  worker-<chunk> <your-supervisor-identity> <Project>
+```
+This makes the worker visible on the dashboard. The PostToolUse hook also does this automatically as a safety net, but the explicit call ensures the `parent_identity` link is correct. Unregister when the worker reports back:
+```bash
+bash /mnt/b6d8b397-9fc1-42ac-a0da-8664a73d4ee9/airl-workflow/scripts/unregister-worker.sh worker-<chunk>
 ```
 
 Example Critic spawn:
@@ -160,9 +183,10 @@ A Supervisor that exits with unmerged worktrees has left the workspace in a brok
 
 ## Operating Rules
 
-- **Single task:** implement the work directly — do not spawn a Worker for one issue
-- **Multiple independent tasks:** spawn N Workers in parallel via plain `Agent()` (no team needed)
-- Never spawn exactly one Worker for one task — that is pointless overhead
+- **Exactly one file to change:** implement directly — no Worker needed
+- **Two or more independent files/modules:** spawn parallel Workers — one per chunk — this is mandatory, not optional
+- Never do multi-file work sequentially yourself — that defeats the architecture
+- Never spawn exactly one Worker for a one-file task — pointless overhead
 - Never merge to main — only the Merger does this
 - Never bypass the Approver — all submissions flow through the review gate
 - When competing demands exist, prioritize repos/AIRL over subprojects

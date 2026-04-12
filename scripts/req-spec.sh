@@ -112,6 +112,13 @@ EOF
 
 bash "$SCRIPT_DIR/audit-log.sh" "$WORKER_ID" "req-spec" "$SPEC_ID" "Req spec: $SOURCE_REPO → $TARGET_PATH ($PRIORITY)${BLOCK_FLAG:+, Worker blocked}"
 
+# Slack notification — only when worker is blocked
+if [[ -n "${SLACK_NOTIFY_ENABLED:-}" && -n "${BLOCK_FLAG:-}" ]]; then
+    source "$SCRIPT_DIR/lib/slack-notify.sh" 2>/dev/null || true
+    slack_notify "req_spec_block" \
+        "{\"spec_id\":\"$SPEC_ID\",\"worker_id\":\"$WORKER_ID\",\"target_repo\":\"$TARGET_PATH\",\"priority\":\"$PRIORITY\"}"
+fi
+
 echo "=== Requirement Spec Created ==="
 echo "Spec ID:     $SPEC_ID"
 echo "Worker:      $WORKER_ID"

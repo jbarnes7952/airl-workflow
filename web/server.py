@@ -36,7 +36,7 @@ def _git_last_commit(repo_path: str) -> dict:
     """Return {hash, subject, iso} for the most recent commit, or empty dict."""
     try:
         out = subprocess.check_output(
-            ['git', '-C', repo_path, 'log', '-1', '--format=%h\x1f%s\x1f%ci'],
+            ['git', '-C', repo_path, 'log', '-1', '--format=%h\x1f%s\x1f%cI'],
             stderr=subprocess.DEVNULL, timeout=5,
         ).decode().strip()
         if not out:

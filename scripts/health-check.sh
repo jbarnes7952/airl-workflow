@@ -100,6 +100,24 @@ while IFS='|' read -r identity user_id agent_arch agent_host; do
     fi
 done < <(sqlite3 "$DB" "SELECT identity, user_id, arch, host FROM agents WHERE status='active';")
 
+# Check directors: mark idle if heartbeat_at is stale (session died without cleanup)
+# TTL = 300s (5 minutes) — heartbeat fires every 30s so 5 min means the session is gone
+DIRECTOR_TTL=300
+while IFS='|' read -r identity user_id; do
+    AGE=$(sqlite3 "$DB" "
+        SELECT CAST((julianday('now') - julianday(COALESCE(heartbeat_at, updated_at)))*86400 AS INTEGER)
+        FROM agents WHERE identity='$identity' AND user_id='$user_id';")
+    if [[ -z "$AGE" || "$AGE" -gt "$DIRECTOR_TTL" ]]; then
+        echo "FIXED: director '$identity' ($user_id) heartbeat stale by ${AGE:-?}s → idle"
+        sqlite3 "$DB" "UPDATE agents SET status='idle', updated_at=datetime('now')
+                       WHERE identity='$identity' AND user_id='$user_id';"
+        FIXED=$((FIXED+1))
+    else
+        echo "OK: director '$identity' ($user_id) heartbeat age=${AGE}s"
+        OK=$((OK+1))
+    fi
+done < <(sqlite3 "$DB" "SELECT identity, user_id FROM agents WHERE role='director' AND status='active';")
+
 echo ""
 echo "=== Health Check Summary ==="
 echo "OK:    $OK"

@@ -32,3 +32,15 @@ db_write_exec() {
     fi
 }
 export -f db_write_exec
+
+# Cross-platform in-place sed (macOS requires an explicit backup extension with -i).
+sedi() { sed -i '' "$@" 2>/dev/null || sed -i "$@"; }
+export -f sedi
+
+# Extract lines between two section headers (## Start, ## Next) from a markdown file.
+# Usage: extract_section <file> <section-header>  (e.g. "## Summary")
+extract_section() {
+    local file="$1" header="$2"
+    awk "/^${header}$/{found=1;next} found && /^## /{exit} found{print}" "$file" | sed '/^$/d'
+}
+export -f extract_section

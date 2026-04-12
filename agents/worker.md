@@ -43,14 +43,14 @@ For AIRL specifically: also read `AIRL-Header.md` before writing any `.airl` fil
 ## Build Rules
 
 ### repos/AIRL Workers
-- May invoke `cargo build --features jit,aot` (Stage 1)
+- May invoke `cargo build --release --features aot` (Stage 1)
 - May invoke `bash scripts/build-g3.sh` (Stage 2, ~23 min)
 - Must run g3 test suite (Stage 3)
 - All three stages must pass before submission
 
 **IMPORTANT — redirect build output to avoid context bloat:**
 ```bash
-cargo build --features jit,aot > /tmp/cargo-build.log 2>&1 \
+cargo build --release --features aot > /tmp/cargo-build.log 2>&1 \
   && echo "Stage 1 OK" || { tail -30 /tmp/cargo-build.log; exit 1; }
 
 bash scripts/build-g3.sh > /tmp/g3-build.log 2>&1 \

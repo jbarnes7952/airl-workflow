@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS agents (
     arch            TEXT NOT NULL DEFAULT '',
     host            TEXT NOT NULL DEFAULT '',
     parent_identity TEXT,                          -- supervisor's director, worker's supervisor
+    heartbeat_at    TEXT,                          -- updated every ~30s by active director sessions
     created_at      TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at      TEXT NOT NULL DEFAULT (datetime('now')),
     PRIMARY KEY (identity, user_id)

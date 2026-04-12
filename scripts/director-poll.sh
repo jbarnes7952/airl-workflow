@@ -19,6 +19,12 @@ ONCE=false
 echo "[poll] Director poll loop starting (interval=${INTERVAL}s, arch=${AIRL_ARCH:-$(uname -m)})"
 
 while true; do
+    # Poll GitHub for new intake issues and comment approvals (no-op if AIRL_GH_INTAKE_REPO unset)
+    bash "$SCRIPT_DIR/gh-poll.sh" 2>/dev/null || true
+
+    # Check GitHub CI for new failures and queue fix issues (exits cleanly if gh unavailable)
+    bash "$SCRIPT_DIR/ci-watch.sh" 2>/dev/null || true
+
     result=$(bash "$SCRIPT_DIR/auto-pickup.sh" 2>/dev/null || echo "IDLE")
     echo "[poll $(date +%H:%M:%S)] $result"
 
@@ -28,6 +34,14 @@ while true; do
         AIRL_AUTOPICKUP_HINT="$ISSUE_REF" bash "$ROOT_DIR/airl-director.sh" &
         DIRECTOR_PID=$!
         echo "[poll] Director started (PID $DIRECTOR_PID) for $ISSUE_REF"
+        # Wait for director to finish, then ensure its record is marked idle
+        # (belt-and-suspenders: airl-director.sh EXIT trap is the primary mechanism)
+        wait "$DIRECTOR_PID" || true
+        source "$SCRIPT_DIR/lib/user.sh"
+        sqlite3 "$ROOT_DIR/db/workflow.db" \
+            "UPDATE agents SET status='idle', updated_at=datetime('now')
+             WHERE identity='director:workflow:${AIRL_USER}:01' AND status='active';" 2>/dev/null || true
+        echo "[poll] Director session ended, slot freed"
     fi
 
     $ONCE && break

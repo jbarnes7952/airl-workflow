@@ -51,9 +51,20 @@ bash scripts/query.sh <command> [args...]
 - **Templates:** Canonical document formats in `templates/`
 - **Artifacts:** Generated specs/reports in `artifacts/` (gitignored)
 
+## Director Startup
+
+At the start of every Director session, register before doing any other work:
+
+```bash
+bash scripts/register-director.sh director:workflow:${AIRL_USER}:01
+export DIRECTOR_ID="director:workflow:${AIRL_USER}:01"
+```
+
+At session end: `bash scripts/unregister-director.sh $DIRECTOR_ID`
+
 ## Conventions
 
-- Agent identities follow `role:project:instance` format (e.g., `worker:cairli:01`)
+- Agent identities follow `role:project:user:instance` format (e.g., `director:workflow:tbarnes:01`, `worker:cairli:01`)
 - Worktree names follow `worker:{project}:{instance}/issue-{id}` format
 - All scripts validate preconditions before modifying state
 - repos/AIRL is prioritized in the dispatch queue (priority 10 vs default 50)

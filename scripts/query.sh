@@ -45,18 +45,19 @@ case "$COMMAND" in
 
     issue-queue)
         PROJECT="${1:-}"
-        echo "=== Issue Queue $USER_LABEL ==="
+        ARCH_FILTER="AND (arch_constraint IS NULL OR arch_constraint = '$AIRL_ARCH')"
+        echo "=== Issue Queue (arch: $AIRL_ARCH) ==="
         if [[ -n "$PROJECT" ]]; then
             sqlite3 -header -column "$DB" \
-                "SELECT issue_ref, project, user_id, title, priority, status, assigned_to FROM issue_queue WHERE project='$PROJECT' $USER_FILTER ORDER BY priority, id;"
+                "SELECT issue_ref, project, creator_id, worker_user_id, title, priority, arch_constraint FROM issue_queue WHERE project='$PROJECT' AND status='queued' $ARCH_FILTER ORDER BY priority, id;"
         else
             sqlite3 -header -column "$DB" \
-                "SELECT issue_ref, project, user_id, title, priority, status, assigned_to FROM issue_queue WHERE 1=1 $USER_FILTER ORDER BY priority, id;"
+                "SELECT issue_ref, project, creator_id, worker_user_id, title, priority, arch_constraint FROM issue_queue WHERE status='queued' $ARCH_FILTER ORDER BY priority, id;"
         fi
-        STALE=$(sqlite3 "$DB" "SELECT COUNT(*) FROM issue_queue WHERE user_id='default' AND status NOT IN ('completed','cancelled');" 2>/dev/null || echo 0)
+        STALE=$(sqlite3 "$DB" "SELECT COUNT(*) FROM issue_queue WHERE creator_id='default' AND status NOT IN ('completed','cancelled');" 2>/dev/null || echo 0)
         if [[ "$STALE" -gt 0 ]]; then
             echo ""
-            echo "WARNING: $STALE stale 'default'-user row(s) detected — run: bash scripts/health-check.sh"
+            echo "WARNING: $STALE stale 'default'-creator row(s) detected — run: bash scripts/health-check.sh"
         fi
         ;;
 

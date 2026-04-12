@@ -144,6 +144,25 @@ COMMIT;
     else
         echo "Migration 006 already applied."
     fi
+    # ── Migration 007: heartbeat_at column for director liveness ───────────────
+    HAS_HEARTBEAT=$(sqlite3 "$DB" "SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name='heartbeat_at';")
+    if [[ "$HAS_HEARTBEAT" -eq 0 ]]; then
+        echo "Applying migration 007-heartbeat..."
+        sqlite3 "$DB" "ALTER TABLE agents ADD COLUMN heartbeat_at TEXT;"
+        sqlite3 "$DB" "INSERT OR IGNORE INTO schema_migrations (version) VALUES ('007-heartbeat');"
+        echo "Migration 007 applied."
+    else
+        echo "Migration 007 already applied."
+    fi
+    # ── Migration 008: slack_notifications table ────────────────────────────────
+    SLACK_TABLE=$(sqlite3 "$DB" "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='slack_notifications';")
+    if [[ "$SLACK_TABLE" -eq 0 ]]; then
+        echo "Applying migration 008-slack-notifications..."
+        sqlite3 "$DB" < "$SCRIPT_DIR/../db/migrations/008-slack-notifications.sql"
+        echo "Migration 008 applied."
+    else
+        echo "Migration 008 already applied."
+    fi
     exit 0
 fi
 

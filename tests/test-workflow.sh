@@ -224,6 +224,37 @@ sqlite3 "$DB" "DELETE FROM worktrees WHERE user_id IN ('alice','bob');"
 sqlite3 "$DB" "DELETE FROM id_sequences WHERE user_id IN ('alice','bob');"
 
 echo ""
+echo "--- Test 13: register-worker.sh parent_identity resolution ---"
+
+# Seed an active supervisor with dashboard name "supervisor-airl"
+sqlite3 "$DB" "INSERT OR IGNORE INTO agents (identity, user_id, role, project, status, arch, host, heartbeat_at)
+    VALUES ('supervisor-airl', '$AIRL_USER', 'supervisor', 'AIRL', 'active', 'x86_64', 'localhost', datetime('now'));"
+
+# Happy path: exact dashboard name passes through unchanged
+bash "$SCRIPTS/register-worker.sh" "worker-exact" "supervisor-airl" "AIRL" > /dev/null
+check "Exact match: parent_identity stored correctly" "supervisor-airl" \
+    "$(sqlite3 "$DB" "SELECT parent_identity FROM agents WHERE identity='worker-exact' AND user_id='$AIRL_USER';")"
+
+# Fix case: canonical identity should resolve to dashboard name
+bash "$SCRIPTS/register-worker.sh" "worker-canonical" "supervisor:airl:${AIRL_USER}:x86_64:01" "AIRL" > /dev/null
+check "Canonical format: resolves to dashboard name" "supervisor-airl" \
+    "$(sqlite3 "$DB" "SELECT parent_identity FROM agents WHERE identity='worker-canonical' AND user_id='$AIRL_USER';")"
+
+# Fallback: no matching supervisor — stores raw value
+bash "$SCRIPTS/register-worker.sh" "worker-fallback" "supervisor-unknown" "AIRL" > /dev/null
+check "No match: falls back to raw parent value" "supervisor-unknown" \
+    "$(sqlite3 "$DB" "SELECT parent_identity FROM agents WHERE identity='worker-fallback' AND user_id='$AIRL_USER';")"
+
+# SQL injection safety: single quote in parent should not break the query
+bash "$SCRIPTS/register-worker.sh" "worker-sqlinject" "sup'ervisor" "AIRL" > /dev/null
+check "SQL injection: single quote handled safely" "sup'ervisor" \
+    "$(sqlite3 "$DB" "SELECT parent_identity FROM agents WHERE identity='worker-sqlinject' AND user_id='$AIRL_USER';")"
+
+# Cleanup test agents
+sqlite3 "$DB" "DELETE FROM agents WHERE identity IN ('supervisor-airl','worker-exact','worker-canonical','worker-fallback','worker-sqlinject');"
+
+
+echo ""
 echo "================================"
 echo "Results: $PASS passed, $FAIL failed"
 echo "================================"

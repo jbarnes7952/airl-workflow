@@ -118,8 +118,16 @@ EOF
 
 bash "$SCRIPT_DIR/audit-log.sh" "approver:workflow:01" "escalate" "$REPORT_ID" "Escalated $ISSUE_REF: $REASON ${CRITIC_CATEGORY:+($CRITIC_CATEGORY)}"
 
+# Slack notification
+if [[ -n "${SLACK_NOTIFY_ENABLED:-}" ]]; then
+    source "$SCRIPT_DIR/lib/slack-notify.sh" 2>/dev/null || true
+    _CAT="${CRITIC_CATEGORY:-}"
+    slack_notify "escalation" \
+        "{\"report_id\":\"$REPORT_ID\",\"submission_id\":\"$SUBMISSION_ID\",\"issue_ref\":\"$ISSUE_REF\",\"worker_id\":\"$WORKER_ID\",\"reason\":\"$REASON\",\"critic_category\":\"$_CAT\",\"recommended_action\":\"$RECOMMENDED_ACTION\"}"
+fi
+
 # Update submission artifact
-sed -i "s/- \[ \] Decision: _(pending)_/- [x] Decision: ESCALATED ($REPORT_ID)/" "$ARTIFACT_PATH"
+sedi "s/- \[ \] Decision: _(pending)_/- [x] Decision: ESCALATED ($REPORT_ID)/" "$ARTIFACT_PATH"
 
 echo "=== Escalation Report ==="
 echo "Report ID:          $REPORT_ID"
