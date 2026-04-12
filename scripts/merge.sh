@@ -45,6 +45,51 @@ if [[ "$FAILED" == "--failed" ]]; then
     exit 1
 fi
 
+# ── AIRL FIXPOINT GATE ──────────────────────────────────────────────────────
+# For AIRL: refuse to merge unless fixpoint_verified=1 is recorded.
+# Exception: docs/tooling-only commits (no changes to src/, bootstrap/, Cargo.toml,
+# or Cargo.lock) do not require a fixpoint rebuild. The same logic as the git
+# pre-push hook — if no compiler files changed, fixpoint is not relevant.
+if [[ "$PROJECT" == "AIRL" ]]; then
+    AIRL_REPO="$HOME/repos/AIRL"
+    # Detect whether this merge touched compiler-relevant files.
+    # Check the diff between HEAD~1 and HEAD (works after squash-merge is committed).
+    # grep exits 1 on no match — capture to a variable instead of pipefailing.
+    CHANGED_FILES=$(git -C "$AIRL_REPO" diff --name-only HEAD~1 HEAD 2>/dev/null || true)
+    COMPILER_FILES_CHANGED=$(echo "$CHANGED_FILES" | grep -cE '^(src/|bootstrap/|Cargo\.toml|Cargo\.lock)' || true)
+    if [[ "${COMPILER_FILES_CHANGED:-0}" -eq 0 ]]; then
+        echo "✓ AIRL fixpoint skipped — no compiler files changed (docs/tooling-only commit)"
+        sqlite3 "$DB" "UPDATE approval_specs SET fixpoint_verified=1 WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';"
+    fi
+
+    FIXPOINT_OK=$(sqlite3 "$DB" "SELECT fixpoint_verified FROM approval_specs WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';")
+    if [[ "$FIXPOINT_OK" != "1" ]]; then
+        # Also check fixpoint_checks table directly
+        FIXPOINT_LOGGED=$(sqlite3 "$DB" "SELECT COUNT(*) FROM fixpoint_checks WHERE project='AIRL' AND issue_ref='$ISSUE_REF' AND stage3_pass=1;")
+        if [[ "$FIXPOINT_LOGGED" == "0" ]]; then
+            echo ""
+            echo "╔══════════════════════════════════════════════════════════════╗"
+            echo "║  MERGE BLOCKED: AIRL fixpoint verification not complete      ║"
+            echo "╠══════════════════════════════════════════════════════════════╣"
+            echo "║  The three-stage build + fixpoint smoke test MUST pass       ║"
+            echo "║  before any AIRL change can merge to main.                   ║"
+            echo "║                                                              ║"
+            echo "║  Run:                                                        ║"
+            echo "║    cd ~/repos/AIRL                                           ║"
+            echo "║    bash /mnt/b6d8b397-9fc1-42ac-a0da-8664a73d4ee9/airl-workflow/scripts/fixpoint-verify.sh $ISSUE_REF"
+            echo "║                                                              ║"
+            echo "║  Then retry: bash scripts/merge.sh $SPEC_ID              ║"
+            echo "╚══════════════════════════════════════════════════════════════╝"
+            echo ""
+            exit 1
+        fi
+        # Fixpoint passed (logged in fixpoint_checks but spec not updated) — sync it now
+        sqlite3 "$DB" "UPDATE approval_specs SET fixpoint_verified=1, g3_verified=1 WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';"
+    fi
+    echo "✓ AIRL fixpoint verified — cleared to merge"
+fi
+# ── END FIXPOINT GATE ────────────────────────────────────────────────────────
+
 # Expand repo path
 REPO_EXPANDED="${REPO/#\~/$HOME}"
 
@@ -69,7 +114,7 @@ sqlite3 "$DB" <<SQL
 BEGIN;
 UPDATE approval_specs SET merge_status='merged' WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';
 UPDATE worktrees SET status='merged', updated_at=datetime('now') WHERE name='$WORKTREE' AND user_id='$AIRL_USER';
-UPDATE issue_queue SET status='completed', updated_at=datetime('now') WHERE issue_ref='$ISSUE_REF' AND user_id='$AIRL_USER';
+UPDATE issue_queue SET status='completed', updated_at=datetime('now') WHERE issue_ref='$ISSUE_REF' AND creator_id='$AIRL_USER';
 UPDATE agents SET status='idle', updated_at=datetime('now') WHERE identity='$WORKER_ID' AND user_id='$AIRL_USER';
 COMMIT;
 SQL
@@ -83,9 +128,21 @@ fi
 
 bash "$SCRIPT_DIR/audit-log.sh" "merger:workflow:01" "merge" "$SPEC_ID" "Merged $ISSUE_REF ($PROJECT) from $WORKTREE"
 
+# Slack notification
+if [[ -n "${SLACK_NOTIFY_ENABLED:-}" ]]; then
+    source "$SCRIPT_DIR/lib/slack-notify.sh" 2>/dev/null || true
+    slack_notify "merge" \
+        "{\"spec_id\":\"$SPEC_ID\",\"project\":\"$PROJECT\",\"issue_ref\":\"$ISSUE_REF\",\"worker_id\":\"$WORKER_ID\"}"
+fi
+
 # Bump project version
 if [[ -n "$BUMP_TYPE" ]]; then
     bash "$SCRIPT_DIR/version-bump.sh" "$PROJECT" "$BUMP_TYPE" "$SPEC_ID" "$ISSUE_REF"
+fi
+
+# Regenerate api-manifest.json if this was an AIRL merge
+if [[ "$PROJECT" == "AIRL" ]]; then
+    bash "$SCRIPT_DIR/update-api-manifest.sh" || true  # non-fatal
 fi
 
 echo ""
