@@ -15,6 +15,8 @@ fi
 # Read airtools doc-gen flags by checking --help
 # Known flags: --stdlib <dir>, --manifest <path>
 cd "$AIRL_REPO"
-"$AIRTOOLS" doc-gen --stdlib stdlib --manifest api-manifest.json 2>&1 && \
-    echo "[api-manifest] api-manifest.json regenerated" || \
+# AIRL_ALLOW_EXEC=airl-driver enables builtin extraction via airl-driver --list-builtins.
+# Without it doc-gen still runs but produces 0 builtins in the manifest.
+AIRL_ALLOW_EXEC=airl-driver "$AIRTOOLS" doc-gen --stdlib stdlib --manifest api-manifest.json 2>&1 && \
+    echo "[api-manifest] api-manifest.json regenerated (builtins included)" || \
     echo "[api-manifest] WARNING: doc-gen failed — manifest may be stale"
