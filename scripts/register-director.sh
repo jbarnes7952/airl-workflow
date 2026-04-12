@@ -28,6 +28,9 @@ UPDATE agents SET status='active', heartbeat_at=datetime('now'), updated_at=date
 COMMIT;
 "
 
+# Create a checkpoint backup at session start
+bash "$SCRIPT_DIR/backup-db.sh" 2>/dev/null || echo "WARNING: session backup failed (non-fatal)." >&2
+
 echo "Director registered: $IDENTITY (user=$AIRL_USER)"
 echo "Set DIRECTOR_ID=$IDENTITY in your session so Supervisors inherit the parent link."
 echo "  export DIRECTOR_ID=$IDENTITY"

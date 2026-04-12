@@ -3,6 +3,9 @@ db/workflow.db
 db/workflow.db-journal
 db/workflow.db-wal
 
+# Database backups (local only)
+db/backups/
+
 # Generated artifacts (templates are tracked, outputs are not)
 artifacts/approvals/
 artifacts/req-specs/

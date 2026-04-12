@@ -24,6 +24,11 @@ if [[ "${1:-}" == "--reset" ]]; then
             exit 1
         fi
     fi
+    # Auto-backup before destructive reset
+    if [[ -f "$DB_PATH" ]]; then
+        echo "Creating backup before reset..."
+        bash "$SCRIPT_DIR/backup-db.sh" || echo "WARNING: backup failed, proceeding with reset anyway." >&2
+    fi
     echo "Resetting database..."
     rm -f "$DB_PATH" "$DB_PATH-journal" "$DB_PATH-wal"
 fi
