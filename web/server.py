@@ -382,6 +382,25 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json({'error': str(e)}, status=500)
             return
 
+        if path == '/api/gh-approve':
+            number   = str(int(body.get('number', 0)))
+            stage    = body.get('stage', '')
+            decision = body.get('decision', '')
+            if not number or stage not in ('plan', 'spec') or decision not in ('approve', 'reject'):
+                self.send_json({'error': 'number, stage (plan|spec), and decision (approve|reject) required'}, status=400)
+                return
+            script = os.path.join(os.path.dirname(self.db_path), '..', 'scripts', 'gh-approve.sh')
+            cmd = ['bash', os.path.abspath(script), stage, number, '', decision]
+            try:
+                result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+                if result.returncode == 0:
+                    self.send_json({'ok': True, 'output': result.stdout.strip()})
+                else:
+                    self.send_json({'error': result.stderr.strip() or result.stdout.strip()}, status=500)
+            except Exception as e:
+                self.send_json({'error': str(e)}, status=500)
+            return
+
         self.send_response(404)
         self.end_headers()
         self.wfile.write(b'Not found')
@@ -400,10 +419,10 @@ def main():
 
     Handler.db_path = db_path
 
-    server = HTTPServer(('localhost', args.port), Handler)
+    server = HTTPServer(('0.0.0.0', args.port), Handler)
     print(f'AIRL Workflow Dashboard')
     print(f'  DB:   {db_path}')
-    print(f'  URL:  http://localhost:{args.port}')
+    print(f'  URL:  http://0.0.0.0:{args.port}')
     print(f'  Stop: Ctrl-C')
     try:
         server.serve_forever()

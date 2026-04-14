@@ -286,6 +286,14 @@
         <div id="dash-triage"></div>
       </div>
     </div>
+    <div id="dash-plan-review-wrap" style="display:none;margin-bottom:20px">
+      <div class="section-label" style="margin-bottom:6px">&#x1F4CB; Plan Review</div>
+      <div id="dash-plan-review"></div>
+    </div>
+    <div id="dash-spec-review-wrap" style="display:none;margin-bottom:20px">
+      <div class="section-label" style="margin-bottom:6px">&#x1F4DD; Spec Review</div>
+      <div id="dash-spec-review"></div>
+    </div>
     <div class="panel"><h3>Open Escalations</h3><div id="dash-escalations" class="activity-scroll" style="max-height:64px"></div></div>
     <div class="panel" style="margin-top:20px"><h3>Recent Activity</h3><div id="dash-audit" class="activity activity-scroll"></div></div>
     <div style="margin-top:20px" class="panel">
@@ -789,6 +797,48 @@ function renderDashboard() {
   } else {
     triageWrap.style.display = 'none';
   }
+
+  // ── Plan Review cards ──
+  // All user-provided values (title, repo, number, url, project) pass through esc() before insertion
+  const planReviewIssues = (DATA.gh_issues||[]).filter(i=>i.workflow_stage==='plan_review');
+  const planWrap = $('dash-plan-review-wrap');
+  if (planReviewIssues.length) {
+    planWrap.style.display = '';
+    $('dash-plan-review').innerHTML = planReviewIssues.map(i =>
+      '<div class="activity-row" style="align-items:center;gap:8px">'
+      +'<span class="activity-time">'+reltime(i.created_at)+'</span>'
+      +'<a href="'+esc(i.gh_url||'')+'" target="_blank" style="color:var(--accent);white-space:nowrap">'
+        +esc((i.gh_repo||'').replace(/.*\//,''))+'#'+esc(i.gh_issue_number)+'</a>'
+      +'<span style="color:var(--accent);white-space:nowrap">'+esc(i.project||'?')+'</span>'
+      +'<span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(i.title)+'</span>'
+      +'<button class="triage-btn triage-accept" data-number="'+esc(i.gh_issue_number)+'" data-stage="plan" data-action="approve">Approve Plan</button>'
+      +' <button class="triage-btn triage-reject" data-number="'+esc(i.gh_issue_number)+'" data-stage="plan" data-action="reject">Reject</button>'
+      +'</div>'
+    ).join('');
+  } else {
+    planWrap.style.display = 'none';
+  }
+
+  // ── Spec Review cards ──
+  // All user-provided values pass through esc() before insertion
+  const specReviewIssues = (DATA.gh_issues||[]).filter(i=>i.workflow_stage==='spec_review');
+  const specWrap = $('dash-spec-review-wrap');
+  if (specReviewIssues.length) {
+    specWrap.style.display = '';
+    $('dash-spec-review').innerHTML = specReviewIssues.map(i =>
+      '<div class="activity-row" style="align-items:center;gap:8px">'
+      +'<span class="activity-time">'+reltime(i.created_at)+'</span>'
+      +'<a href="'+esc(i.gh_url||'')+'" target="_blank" style="color:var(--accent);white-space:nowrap">'
+        +esc((i.gh_repo||'').replace(/.*\//,''))+'#'+esc(i.gh_issue_number)+'</a>'
+      +'<span style="color:var(--accent);white-space:nowrap">'+esc(i.project||'?')+'</span>'
+      +'<span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(i.title)+'</span>'
+      +'<button class="triage-btn triage-accept" data-number="'+esc(i.gh_issue_number)+'" data-stage="spec" data-action="approve">Approve Spec</button>'
+      +' <button class="triage-btn triage-reject" data-number="'+esc(i.gh_issue_number)+'" data-stage="spec" data-action="reject">Reject</button>'
+      +'</div>'
+    ).join('');
+  } else {
+    specWrap.style.display = 'none';
+  }
 }
 
 /* ── User filter population ── */
@@ -1020,9 +1070,9 @@ function filteredGhIssues() {
 const GH_NEXT_STEP = {
   pending_triage: 'Accept or Reject below',
   plan_pending:   '⚙ Generating plan\u2026',
-  plan_review:    'Comment /approve plan on GH issue',
+  plan_review:    'Approve or Reject the plan below',
   spec_pending:   '⚙ Generating spec\u2026',
-  spec_review:    'Comment /approve spec on GH issue',
+  spec_review:    'Approve or Reject the spec below',
   dispatched:     'Waiting for worker pickup',
   in_progress:    'Worker active',
   completed:      '\u2713 Done',
@@ -1107,10 +1157,25 @@ async function handleTriageClick(btn) {
   }
 }
 
-/* Event delegation for triage buttons — safe: no inline onclick */
+/* Event delegation for triage and approval buttons — safe: no inline onclick */
 document.addEventListener('click', function(e) {
   const btn = e.target.closest('.triage-btn[data-action]');
-  if (btn) handleTriageClick(btn);
+  if (!btn) return;
+  if (btn.dataset.stage) {
+    const stage    = btn.dataset.stage;
+    const decision = btn.dataset.action;
+    const number   = btn.dataset.number;
+    fetch('/api/gh-approve', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({number, stage, decision})
+    }).then(r=>r.json()).then(d=>{
+      if (d.ok) fetchData();
+      else alert('Error: '+(d.error||'unknown'));
+    });
+    return;
+  }
+  handleTriageClick(btn);
 });
 
 /* ── Audit ── */
