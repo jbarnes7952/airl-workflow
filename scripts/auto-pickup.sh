@@ -18,7 +18,7 @@ MAX_ATTEMPTS=3
 # CLAIMED so the director session can dispatch the pre-claimed work.
 # This closes the poll-loop → director handoff gap: the shell claims atomically,
 # the new Claude session re-discovers the claim via the same CLAIMED channel.
-RESUME_CANDIDATE=$(sqlite3 "$DB" "
+RESUME_CANDIDATE=$(db_exec "$DB" "
     SELECT iq.issue_ref ||'|'|| iq.project ||'|'|| iq.assigned_to
     FROM issue_queue iq
     WHERE iq.status = 'assigned'
@@ -32,7 +32,7 @@ if [[ -n "$RESUME_CANDIDATE" ]]; then
 fi
 
 for attempt in $(seq 1 $MAX_ATTEMPTS); do
-    CANDIDATE=$(sqlite3 "$DB" "
+    CANDIDATE=$(db_exec "$DB" "
         SELECT iq.id ||'|'|| iq.issue_ref ||'|'|| iq.project
         FROM issue_queue iq
         WHERE iq.status='queued'
@@ -56,13 +56,13 @@ for attempt in $(seq 1 $MAX_ATTEMPTS); do
         LIMIT 1;")
 
     if [[ -z "$CANDIDATE" ]]; then
-        TOTAL_QUEUED=$(sqlite3 "$DB" "SELECT COUNT(*) FROM issue_queue WHERE status='queued';")
+        TOTAL_QUEUED=$(db_exec "$DB" "SELECT COUNT(*) FROM issue_queue WHERE status='queued';")
         if [[ "$TOTAL_QUEUED" -eq 0 ]]; then
             echo "IDLE (queue is empty)"
             exit 0
         fi
-        ARCH_BLOCKED=$(sqlite3 "$DB" "SELECT COUNT(*) FROM issue_queue WHERE status='queued' AND arch_constraint IS NOT NULL AND arch_constraint != '$AIRL_ARCH';")
-        ALL_PROJECTS_BUSY=$(sqlite3 "$DB" "
+        ARCH_BLOCKED=$(db_exec "$DB" "SELECT COUNT(*) FROM issue_queue WHERE status='queued' AND arch_constraint IS NOT NULL AND arch_constraint != '$AIRL_ARCH';")
+        ALL_PROJECTS_BUSY=$(db_exec "$DB" "
             SELECT COUNT(*) FROM issue_queue iq
             WHERE iq.status='queued'
               AND (iq.arch_constraint IS NULL OR iq.arch_constraint='$AIRL_ARCH')
@@ -94,7 +94,7 @@ for attempt in $(seq 1 $MAX_ATTEMPTS); do
         fi
     fi
 
-    # Atomic claim: flock + BEGIN EXCLUSIVE
+    # Atomic claim: BEGIN EXCLUSIVE (WAL + busy_timeout handles concurrency)
     db_write_exec "$DB" "
         BEGIN EXCLUSIVE;
         UPDATE issue_queue
@@ -108,7 +108,7 @@ for attempt in $(seq 1 $MAX_ATTEMPTS); do
         COMMIT;"
 
     # Verify we won the race
-    WINNER=$(sqlite3 "$DB" "SELECT assigned_to FROM issue_queue WHERE id=$ISSUE_ID;")
+    WINNER=$(db_exec "$DB" "SELECT assigned_to FROM issue_queue WHERE id=$ISSUE_ID;")
     if [[ "$WINNER" == "$WORKER_ID" ]]; then
         echo "CLAIMED $ISSUE_REF $PROJECT $WORKER_ID"
         exit 0
@@ -116,13 +116,13 @@ for attempt in $(seq 1 $MAX_ATTEMPTS); do
     # Another director claimed it -- try next candidate
 done
 
-TOTAL_QUEUED=$(sqlite3 "$DB" "SELECT COUNT(*) FROM issue_queue WHERE status='queued';")
+TOTAL_QUEUED=$(db_exec "$DB" "SELECT COUNT(*) FROM issue_queue WHERE status='queued';")
 if [[ "$TOTAL_QUEUED" -eq 0 ]]; then
     echo "IDLE (queue is empty)"
     exit 0
 fi
-ARCH_BLOCKED=$(sqlite3 "$DB" "SELECT COUNT(*) FROM issue_queue WHERE status='queued' AND arch_constraint IS NOT NULL AND arch_constraint != '$AIRL_ARCH';")
-ALL_PROJECTS_BUSY=$(sqlite3 "$DB" "
+ARCH_BLOCKED=$(db_exec "$DB" "SELECT COUNT(*) FROM issue_queue WHERE status='queued' AND arch_constraint IS NOT NULL AND arch_constraint != '$AIRL_ARCH';")
+ALL_PROJECTS_BUSY=$(db_exec "$DB" "
     SELECT COUNT(*) FROM issue_queue iq
     WHERE iq.status='queued'
       AND (iq.arch_constraint IS NULL OR iq.arch_constraint='$AIRL_ARCH')

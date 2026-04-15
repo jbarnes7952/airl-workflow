@@ -20,7 +20,7 @@ if [[ $# -lt 1 ]]; then
 fi
 
 NUMBER="$1"
-REPO="${2:-$(sqlite3 "$DB" "SELECT gh_repo FROM gh_issues WHERE gh_issue_number=$1 ORDER BY id DESC LIMIT 1;" 2>/dev/null || true)}"
+REPO="${2:-$(db_exec "$DB" "SELECT gh_repo FROM gh_issues WHERE gh_issue_number=$1 ORDER BY id DESC LIMIT 1;" 2>/dev/null || true)}"
 AGENT_ID="${3:-director:workflow:${AIRL_USER}:01}"
 
 if [[ -z "$REPO" ]]; then
@@ -28,11 +28,11 @@ if [[ -z "$REPO" ]]; then
     exit 1
 fi
 
-TITLE=$(sqlite3 "$DB"   "SELECT title   FROM gh_issues WHERE gh_issue_number=$NUMBER AND gh_repo='$REPO';")
-RAW_BODY=$(sqlite3 "$DB" "SELECT body FROM gh_issues WHERE gh_issue_number=$NUMBER AND gh_repo='$REPO';")
+TITLE=$(db_exec "$DB"   "SELECT title   FROM gh_issues WHERE gh_issue_number=$NUMBER AND gh_repo='$REPO';")
+RAW_BODY=$(db_exec "$DB" "SELECT body FROM gh_issues WHERE gh_issue_number=$NUMBER AND gh_repo='$REPO';")
 BODY=$(echo "$RAW_BODY" | bash "$SCRIPT_DIR/gh-sanitize.sh")
-PROJECT=$(sqlite3 "$DB" "SELECT COALESCE(project,'(unknown)') FROM gh_issues WHERE gh_issue_number=$NUMBER AND gh_repo='$REPO';")
-IMAGE_DESC=$(sqlite3 "$DB" "SELECT COALESCE(image_desc,'') FROM gh_issues WHERE gh_issue_number=$NUMBER AND gh_repo='$REPO';")
+PROJECT=$(db_exec "$DB" "SELECT COALESCE(project,'(unknown)') FROM gh_issues WHERE gh_issue_number=$NUMBER AND gh_repo='$REPO';")
+IMAGE_DESC=$(db_exec "$DB" "SELECT COALESCE(image_desc,'') FROM gh_issues WHERE gh_issue_number=$NUMBER AND gh_repo='$REPO';")
 
 PLAN_FILE="$PLANS_DIR/GH-${NUMBER}-plan.md"
 SPEC_FILE="$SPECS_DIR/GH-${NUMBER}-spec.md"
@@ -98,22 +98,22 @@ $(cat "$SPEC_FILE")
     COMMENT_ID=$(gh issue view "$NUMBER" --repo "$REPO" --json comments \
         --jq '.comments[-1].id // .comments[-1].databaseId // ""' 2>/dev/null || echo "")
 
-    sqlite3 "$DB" "
+    db_exec "$DB" "
 UPDATE gh_issues
 SET workflow_stage='spec_review', spec_comment_id='$COMMENT_ID', updated_at=datetime('now')
 WHERE gh_issue_number=$NUMBER AND gh_repo='$REPO';
 "
     echo "[gh-gen-spec] Spec posted to GH #$NUMBER, stage=spec_review"
     bash "$SCRIPT_DIR/audit-log.sh" "director:workflow:01" "gh-spec-posted" "gh#$NUMBER" "Spec comment posted, awaiting /approve spec"
-    sqlite3 "$DB" "UPDATE gh_issues SET processing_by=NULL, processing_since=NULL
+    db_exec "$DB" "UPDATE gh_issues SET processing_by=NULL, processing_since=NULL
         WHERE gh_issue_number=$NUMBER AND gh_repo='$REPO';" 2>/dev/null || true
 else
-    sqlite3 "$DB" "
+    db_exec "$DB" "
 UPDATE gh_issues
 SET workflow_stage='spec_review', updated_at=datetime('now')
 WHERE gh_issue_number=$NUMBER AND gh_repo='$REPO';
 "
     echo "[gh-gen-spec] Spec saved locally. Stage=spec_review. File: $SPEC_FILE"
-    sqlite3 "$DB" "UPDATE gh_issues SET processing_by=NULL, processing_since=NULL
+    db_exec "$DB" "UPDATE gh_issues SET processing_by=NULL, processing_since=NULL
         WHERE gh_issue_number=$NUMBER AND gh_repo='$REPO';" 2>/dev/null || true
 fi

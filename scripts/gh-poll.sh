@@ -51,7 +51,7 @@ for entry in "${GH_ECOSYSTEM_REPOS[@]}"; do
         body=$(echo "$issue_json"   | python3 -c "import sys,json; print(json.load(sys.stdin).get('body') or '')"  | sed "s/'/''/g")
         url=$(echo "$issue_json"    | python3 -c "import sys,json; print(json.load(sys.stdin)['url'])")
 
-        exists=$(sqlite3 "$DB" "SELECT COUNT(*) FROM gh_issues WHERE gh_issue_number=$number AND gh_repo='$REPO';")
+        exists=$(db_exec "$DB" "SELECT COUNT(*) FROM gh_issues WHERE gh_issue_number=$number AND gh_repo='$REPO';")
         [[ "$exists" -gt 0 ]] && continue
 
         # Describe any embedded images
@@ -64,7 +64,7 @@ for entry in "${GH_ECOSYSTEM_REPOS[@]}"; do
             image_desc=$(echo "$image_desc" | sed "s/'/''/g")
         fi
 
-        sqlite3 "$DB" "
+        db_exec "$DB" "
 INSERT OR IGNORE INTO gh_issues
     (gh_issue_number, gh_repo, gh_url, title, body, image_desc,
      workflow_stage, project, priority, creator_id)
@@ -84,7 +84,7 @@ done
 # ── plan_pending → atomic claim + trigger generation ────────────────────────
 
 while IFS='|' read -r number repo; do
-    CLAIMED=$(sqlite3 "$DB" "
+    CLAIMED=$(db_exec "$DB" "
     UPDATE gh_issues
     SET processing_by='${AIRL_AGENT_ID:-director:workflow:${AIRL_USER}:01}',
         processing_since=datetime('now')
@@ -98,12 +98,12 @@ while IFS='|' read -r number repo; do
     bash "$SCRIPT_DIR/gh-gen-plan.sh" "$number" "$repo" \
         "${AIRL_AGENT_ID:-director:workflow:${AIRL_USER}:01}" \
         >> /tmp/gh-gen-plan-${number}.log 2>&1 &
-done < <(sqlite3 "$DB" "SELECT gh_issue_number, gh_repo FROM gh_issues WHERE workflow_stage='plan_pending';")
+done < <(db_exec "$DB" "SELECT gh_issue_number, gh_repo FROM gh_issues WHERE workflow_stage='plan_pending';")
 
 # ── spec_pending → atomic claim + trigger generation ────────────────────────
 
 while IFS='|' read -r number repo; do
-    CLAIMED=$(sqlite3 "$DB" "
+    CLAIMED=$(db_exec "$DB" "
     UPDATE gh_issues
     SET processing_by='${AIRL_AGENT_ID:-director:workflow:${AIRL_USER}:01}',
         processing_since=datetime('now')
@@ -117,7 +117,7 @@ while IFS='|' read -r number repo; do
     bash "$SCRIPT_DIR/gh-gen-spec.sh" "$number" "$repo" \
         "${AIRL_AGENT_ID:-director:workflow:${AIRL_USER}:01}" \
         >> /tmp/gh-gen-spec-${number}.log 2>&1 &
-done < <(sqlite3 "$DB" "SELECT gh_issue_number, gh_repo FROM gh_issues WHERE workflow_stage='spec_pending';")
+done < <(db_exec "$DB" "SELECT gh_issue_number, gh_repo FROM gh_issues WHERE workflow_stage='spec_pending';")
 
 [[ $((NEW + UPDATED)) -gt 0 ]] && echo "[gh-poll] Done. New: $NEW, Updated: $UPDATED"
 exit 0

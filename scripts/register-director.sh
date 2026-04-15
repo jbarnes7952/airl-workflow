@@ -19,7 +19,7 @@ if [[ -z "$IDENTITY" ]]; then
     exit 1
 fi
 
-sqlite3 "$DB" "
+db_exec "$DB" "
 BEGIN EXCLUSIVE;
 INSERT OR IGNORE INTO agents (identity, user_id, role, status, arch, host, heartbeat_at)
     VALUES ('$IDENTITY', '$AIRL_USER', 'director', 'active', '$AIRL_ARCH', '$AIRL_HOST', datetime('now'));
@@ -27,6 +27,9 @@ UPDATE agents SET status='active', heartbeat_at=datetime('now'), updated_at=date
     WHERE identity='$IDENTITY' AND user_id='$AIRL_USER';
 COMMIT;
 "
+
+# Run recovery check (requeue orphaned issues, fail stale approvals)
+bash "$SCRIPT_DIR/recover.sh" 2>/dev/null || echo "WARNING: recovery check failed (non-fatal)." >&2
 
 # Create a checkpoint backup at session start
 bash "$SCRIPT_DIR/backup-db.sh" 2>/dev/null || echo "WARNING: session backup failed (non-fatal)." >&2

@@ -25,15 +25,15 @@ if [[ -z "$SPEC_ID" || "$SPEC_ID" == "--failed" ]]; then
 fi
 
 # Check what project this spec is for
-PROJECT="$(sqlite3 "$DB" "SELECT project FROM approval_specs WHERE spec_id='$SPEC_ID' LIMIT 1;" 2>/dev/null || echo "")"
+PROJECT="$(sqlite3 -cmd ".timeout 5000" "$DB" " SELECT project FROM approval_specs WHERE spec_id='$SPEC_ID' LIMIT 1;" 2>/dev/null || echo "")"
 if [[ "$PROJECT" != "AIRL" ]]; then
     exit 0
 fi
 
 # Check fixpoint
-ISSUE_REF="$(sqlite3 "$DB" "SELECT issue_ref FROM approval_specs WHERE spec_id='$SPEC_ID' LIMIT 1;" 2>/dev/null || echo "")"
-FIXPOINT_SPEC="$(sqlite3 "$DB" "SELECT fixpoint_verified FROM approval_specs WHERE spec_id='$SPEC_ID' LIMIT 1;" 2>/dev/null || echo "0")"
-FIXPOINT_LOG="$(sqlite3 "$DB" "SELECT COUNT(*) FROM fixpoint_checks WHERE project='AIRL' AND issue_ref='$ISSUE_REF' AND stage3_pass=1;" 2>/dev/null || echo "0")"
+ISSUE_REF="$(sqlite3 -cmd ".timeout 5000" "$DB" " SELECT issue_ref FROM approval_specs WHERE spec_id='$SPEC_ID' LIMIT 1;" 2>/dev/null || echo "")"
+FIXPOINT_SPEC="$(sqlite3 -cmd ".timeout 5000" "$DB" " SELECT fixpoint_verified FROM approval_specs WHERE spec_id='$SPEC_ID' LIMIT 1;" 2>/dev/null || echo "0")"
+FIXPOINT_LOG="$(sqlite3 -cmd ".timeout 5000" "$DB" " SELECT COUNT(*) FROM fixpoint_checks WHERE project='AIRL' AND issue_ref='$ISSUE_REF' AND stage3_pass=1;" 2>/dev/null || echo "0")"
 
 if [[ "$FIXPOINT_SPEC" == "1" || "$FIXPOINT_LOG" -gt 0 ]]; then
     exit 0  # Verified — allow merge

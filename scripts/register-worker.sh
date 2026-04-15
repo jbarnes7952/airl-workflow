@@ -31,7 +31,7 @@ PROJECT_VAL="NULL"
 # Single quotes are doubled to prevent SQL injection.
 if [[ -n "$PARENT" ]]; then
     PARENT_ESC="${PARENT//\'/\'\'}"
-    RESOLVED=$(sqlite3 "$DB" "
+    RESOLVED=$(db_exec "$DB" "
         SELECT identity FROM agents
         WHERE role='supervisor' AND status='active'
           AND (identity='$PARENT_ESC'
@@ -44,7 +44,7 @@ fi
 # Escape PARENT for use in INSERT/UPDATE (covers the raw-input fallback path)
 PARENT_ESC="${PARENT//\'/\'\'}"
 
-sqlite3 "$DB" "
+db_exec "$DB" "
 BEGIN EXCLUSIVE;
 INSERT OR IGNORE INTO agents (identity, user_id, role, project, status, arch, host, parent_identity, heartbeat_at)
     VALUES ('$IDENTITY', '$AIRL_USER', 'worker', $PROJECT_VAL, 'active', '$AIRL_ARCH', '$AIRL_HOST', '$PARENT_ESC', datetime('now'));

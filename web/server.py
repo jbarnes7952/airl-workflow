@@ -120,6 +120,7 @@ def _table_exists(cursor, name: str) -> bool:
 
 def query_all(db_path: str, user_filter: str = '') -> dict:
     con = sqlite3.connect(f'file:{db_path}?mode=ro', uri=True)
+    con.execute('PRAGMA busy_timeout=5000')
     con.row_factory = sqlite3.Row
     c = con.cursor()
 

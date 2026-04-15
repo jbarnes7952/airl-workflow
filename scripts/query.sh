@@ -39,7 +39,7 @@ shift || true
 case "$COMMAND" in
     active-workers)
         echo "=== Active Workers $USER_LABEL ==="
-        sqlite3 -header -column "$DB" \
+        db_query "-header -column" "$DB" \
             "SELECT identity, project, user_id, status, updated_at FROM agents WHERE role='worker' AND status IN ('active','blocked') $USER_FILTER;"
         ;;
 
@@ -48,13 +48,13 @@ case "$COMMAND" in
         ARCH_FILTER="AND (arch_constraint IS NULL OR arch_constraint = '$AIRL_ARCH')"
         echo "=== Issue Queue (arch: $AIRL_ARCH) ==="
         if [[ -n "$PROJECT" ]]; then
-            sqlite3 -header -column "$DB" \
+            db_query "-header -column" "$DB" \
                 "SELECT issue_ref, project, creator_id, worker_user_id, title, priority, arch_constraint FROM issue_queue WHERE project='$PROJECT' AND status='queued' $ARCH_FILTER ORDER BY priority, id;"
         else
-            sqlite3 -header -column "$DB" \
+            db_query "-header -column" "$DB" \
                 "SELECT issue_ref, project, creator_id, worker_user_id, title, priority, arch_constraint FROM issue_queue WHERE status='queued' $ARCH_FILTER ORDER BY priority, id;"
         fi
-        STALE=$(sqlite3 "$DB" "SELECT COUNT(*) FROM issue_queue WHERE creator_id='default' AND status NOT IN ('completed','cancelled');" 2>/dev/null || echo 0)
+        STALE=$(db_exec "$DB" "SELECT COUNT(*) FROM issue_queue WHERE creator_id='default' AND status NOT IN ('completed','cancelled');" 2>/dev/null || echo 0)
         if [[ "$STALE" -gt 0 ]]; then
             echo ""
             echo "WARNING: $STALE stale 'default'-creator row(s) detected — run: bash scripts/health-check.sh"
@@ -65,13 +65,13 @@ case "$COMMAND" in
         STATUS="${1:-}"
         echo "=== Worktrees $USER_LABEL ==="
         if [[ -n "$STATUS" ]]; then
-            sqlite3 -header -column "$DB" \
+            db_query "-header -column" "$DB" \
                 "SELECT name, user_id, repo, issue_ref, worker_id, status FROM worktrees WHERE status='$STATUS' $USER_FILTER;"
         else
-            sqlite3 -header -column "$DB" \
+            db_query "-header -column" "$DB" \
                 "SELECT name, user_id, repo, issue_ref, worker_id, status FROM worktrees WHERE 1=1 $USER_FILTER;"
         fi
-        STALE=$(sqlite3 "$DB" "SELECT COUNT(*) FROM worktrees WHERE user_id='default' AND status NOT IN ('merged','abandoned','cancelled');" 2>/dev/null || echo 0)
+        STALE=$(db_exec "$DB" "SELECT COUNT(*) FROM worktrees WHERE user_id='default' AND status NOT IN ('merged','abandoned','cancelled');" 2>/dev/null || echo 0)
         if [[ "$STALE" -gt 0 ]]; then
             echo ""
             echo "WARNING: $STALE stale 'default'-user row(s) detected — run: bash scripts/health-check.sh"
@@ -80,7 +80,7 @@ case "$COMMAND" in
 
     blocked)
         echo "=== Blocked Workers $USER_LABEL ==="
-        sqlite3 -header -column "$DB" \
+        db_query "-header -column" "$DB" \
             "SELECT bw.worker_id, bw.req_spec_id, rs.target_repo, rs.status AS spec_status
              FROM blocked_workers bw
              JOIN req_specs rs ON bw.req_spec_id = rs.spec_id
@@ -91,36 +91,36 @@ case "$COMMAND" in
         STATUS="${1:-}"
         echo "=== Approval Specs $USER_LABEL ==="
         if [[ -n "$STATUS" ]]; then
-            sqlite3 -header -column "$DB" \
+            db_query "-header -column" "$DB" \
                 "SELECT spec_id, project, user_id, issue_ref, worker_id, critic_status, merge_status FROM approval_specs WHERE merge_status='$STATUS' $USER_FILTER;"
         else
-            sqlite3 -header -column "$DB" \
+            db_query "-header -column" "$DB" \
                 "SELECT spec_id, project, user_id, issue_ref, worker_id, critic_status, merge_status FROM approval_specs WHERE 1=1 $USER_FILTER;"
         fi
         ;;
 
     escalations)
         echo "=== Open Escalations $USER_LABEL ==="
-        sqlite3 -header -column "$DB" \
+        db_query "-header -column" "$DB" \
             "SELECT report_id, submission_type, user_id, worker_id, issue_ref, reason, recommended_action FROM escalations WHERE resolution_status='open' $USER_FILTER;"
         ;;
 
     agents)
         echo "=== All Agents $USER_LABEL ==="
-        sqlite3 -header -column "$DB" \
+        db_query "-header -column" "$DB" \
             "SELECT identity, role, project, user_id, status, updated_at FROM agents WHERE 1=1 $USER_FILTER ORDER BY role, project;"
         ;;
 
     audit)
         LIMIT="${1:-30}"
         echo "=== Audit Log (last $LIMIT entries) ==="
-        sqlite3 -header -column "$DB" \
+        db_query "-header -column" "$DB" \
             "SELECT id, actor, action, target, detail, logged_at FROM audit_log ORDER BY id DESC LIMIT $LIMIT;"
         ;;
 
     versions)
         echo "=== Project Versions ==="
-        sqlite3 -header -column "$DB" \
+        db_query "-header -column" "$DB" \
             "SELECT project, major || '.' || minor || '.' || patch AS version, updated_by, updated_at FROM project_versions ORDER BY project;"
         ;;
 
@@ -128,16 +128,16 @@ case "$COMMAND" in
         PROJECT="${1:-}"
         echo "=== Version History ==="
         if [[ -n "$PROJECT" ]]; then
-            sqlite3 -header -column "$DB" \
+            db_query "-header -column" "$DB" \
                 "SELECT project, from_version, to_version, bump_type, approval_spec, issue_ref, bumped_at FROM version_history WHERE project='$PROJECT' ORDER BY id DESC LIMIT 20;"
         else
-            sqlite3 -header -column "$DB" \
+            db_query "-header -column" "$DB" \
                 "SELECT project, from_version, to_version, bump_type, approval_spec, issue_ref, bumped_at FROM version_history ORDER BY id DESC LIMIT 20;"
         fi
         ;;
 
     verify-queue)
-        sqlite3 -column -header "$DB" "
+        db_query "-column -header" "$DB" "
             SELECT iq.issue_ref, iq.title, iq.arch_constraint,
                    iq.blocked_by, dep.status as blocking_status
             FROM issue_queue iq
@@ -149,19 +149,19 @@ case "$COMMAND" in
 
     compiler-checks)
         echo "=== Compiler Checks ==="
-        sqlite3 -header -column "$DB" \
+        db_query "-header -column" "$DB" \
             "SELECT worker_id, project, CASE verified WHEN 1 THEN 'PASS' ELSE 'FAIL' END AS result, checked_at FROM compiler_checks ORDER BY checked_at DESC LIMIT 20;"
         ;;
 
     stats)
         echo "=== Workflow Statistics ==="
-        echo -n "Issues queued:     "; sqlite3 "$DB" "SELECT COUNT(*) FROM issue_queue WHERE status='queued';"
-        echo -n "Issues assigned:   "; sqlite3 "$DB" "SELECT COUNT(*) FROM issue_queue WHERE status='assigned';"
-        echo -n "Issues completed:  "; sqlite3 "$DB" "SELECT COUNT(*) FROM issue_queue WHERE status='completed';"
-        echo -n "Active workers:    "; sqlite3 "$DB" "SELECT COUNT(*) FROM agents WHERE role='worker' AND status='active';"
-        echo -n "Blocked workers:   "; sqlite3 "$DB" "SELECT COUNT(*) FROM agents WHERE role='worker' AND status='blocked';"
-        echo -n "Pending merges:    "; sqlite3 "$DB" "SELECT COUNT(*) FROM approval_specs WHERE merge_status='pending';"
-        echo -n "Open escalations:  "; sqlite3 "$DB" "SELECT COUNT(*) FROM escalations WHERE resolution_status='open';"
+        echo -n "Issues queued:     "; db_exec "$DB" "SELECT COUNT(*) FROM issue_queue WHERE status='queued';"
+        echo -n "Issues assigned:   "; db_exec "$DB" "SELECT COUNT(*) FROM issue_queue WHERE status='assigned';"
+        echo -n "Issues completed:  "; db_exec "$DB" "SELECT COUNT(*) FROM issue_queue WHERE status='completed';"
+        echo -n "Active workers:    "; db_exec "$DB" "SELECT COUNT(*) FROM agents WHERE role='worker' AND status='active';"
+        echo -n "Blocked workers:   "; db_exec "$DB" "SELECT COUNT(*) FROM agents WHERE role='worker' AND status='blocked';"
+        echo -n "Pending merges:    "; db_exec "$DB" "SELECT COUNT(*) FROM approval_specs WHERE merge_status='pending';"
+        echo -n "Open escalations:  "; db_exec "$DB" "SELECT COUNT(*) FROM escalations WHERE resolution_status='open';"
         ;;
 
     help|*)

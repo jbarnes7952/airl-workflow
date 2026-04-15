@@ -40,7 +40,7 @@ case "$BUMP_TYPE" in
 esac
 
 # Validate Worker exists and is active (scoped to this user)
-WORKER_STATUS=$(sqlite3 "$DB" "SELECT status FROM agents WHERE identity='$WORKER_ID' AND user_id='$AIRL_USER';")
+WORKER_STATUS=$(db_exec "$DB" "SELECT status FROM agents WHERE identity='$WORKER_ID' AND user_id='$AIRL_USER';")
 if [[ -z "$WORKER_STATUS" ]]; then
     echo "Error: Worker '$WORKER_ID' not found."
     exit 1
@@ -51,25 +51,26 @@ if [[ "$WORKER_STATUS" != "active" ]]; then
 fi
 
 # Validate issue is assigned to this Worker (filter by project to avoid issue_ref collision across projects)
-ASSIGNED=$(sqlite3 "$DB" "SELECT assigned_to FROM issue_queue WHERE issue_ref='$ISSUE_REF' AND LOWER(project)='$WORKER_PROJECT_LOWER' AND worker_user_id='$AIRL_USER';")
+ASSIGNED=$(db_exec "$DB" "SELECT assigned_to FROM issue_queue WHERE issue_ref='$ISSUE_REF' AND LOWER(project)='$WORKER_PROJECT_LOWER' AND worker_user_id='$AIRL_USER';")
 if [[ "$ASSIGNED" != "$WORKER_ID" ]]; then
     echo "Error: Issue '$ISSUE_REF' is not assigned to '$WORKER_ID' (assigned to: $ASSIGNED)."
     exit 1
 fi
 
 # Get issue and worktree details
-PROJECT=$(sqlite3 "$DB" "SELECT project FROM issue_queue WHERE issue_ref='$ISSUE_REF' AND LOWER(project)='$WORKER_PROJECT_LOWER' AND worker_user_id='$AIRL_USER';")
-REPO=$(sqlite3 "$DB" "SELECT repo FROM worktrees WHERE issue_ref='$ISSUE_REF' AND worker_id='$WORKER_ID' AND user_id='$AIRL_USER';")
-WORKTREE=$(sqlite3 "$DB" "SELECT name FROM worktrees WHERE issue_ref='$ISSUE_REF' AND worker_id='$WORKER_ID' AND user_id='$AIRL_USER';")
+PROJECT=$(db_exec "$DB" "SELECT project FROM issue_queue WHERE issue_ref='$ISSUE_REF' AND LOWER(project)='$WORKER_PROJECT_LOWER' AND worker_user_id='$AIRL_USER';")
+REPO=$(db_exec "$DB" "SELECT repo FROM worktrees WHERE issue_ref='$ISSUE_REF' AND worker_id='$WORKER_ID' AND user_id='$AIRL_USER';")
+WORKTREE=$(db_exec "$DB" "SELECT name FROM worktrees WHERE issue_ref='$ISSUE_REF' AND worker_id='$WORKER_ID' AND user_id='$AIRL_USER';")
 
-# Mark worktree as submitted
-sqlite3 "$DB" "UPDATE worktrees SET status='submitted', updated_at=datetime('now') WHERE name='$WORKTREE' AND user_id='$AIRL_USER';"
-
-# Generate submission ID using DB sequence (no race conditions)
+# Mark worktree as submitted + allocate submission ID atomically
 YEAR=$(date +%Y)
 SUB_DIR="$ROOT_DIR/artifacts/submissions"
 mkdir -p "$SUB_DIR"
-NEXT_ID=$(sqlite3 "$DB" "UPDATE id_sequences SET next_value=next_value+1 WHERE sequence_name='SUB' AND user_id='$AIRL_USER' RETURNING next_value;")
+db_exec "$DB" "
+BEGIN;
+UPDATE worktrees SET status='submitted', updated_at=datetime('now') WHERE name='$WORKTREE' AND user_id='$AIRL_USER';
+COMMIT;"
+NEXT_ID=$(db_exec "$DB" "UPDATE id_sequences SET next_value=next_value+1 WHERE sequence_name='SUB' AND user_id='$AIRL_USER' RETURNING next_value;")
 SUBMISSION_ID=$(printf "SUB-%s-%s-%03d" "$AIRL_USER" "$YEAR" "$NEXT_ID")
 
 # Handle g3_verified

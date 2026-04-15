@@ -1,7 +1,8 @@
 -- AIRL Multi-Agent Workflow Schema
 -- Source: airl_multiagent_spec_v0.4 §6
 
-PRAGMA journal_mode=DELETE;
+PRAGMA journal_mode=WAL;
+PRAGMA busy_timeout=5000;
 PRAGMA foreign_keys=ON;
 
 -- Agent identities: role:project:user:instance

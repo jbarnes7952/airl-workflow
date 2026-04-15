@@ -19,7 +19,7 @@ if [[ $# -lt 1 ]]; then
 fi
 
 NUMBER="$1"
-REPO="${2:-$(sqlite3 "$DB" "SELECT gh_repo FROM gh_issues WHERE gh_issue_number=$1 ORDER BY id DESC LIMIT 1;" 2>/dev/null || true)}"
+REPO="${2:-$(db_exec "$DB" "SELECT gh_repo FROM gh_issues WHERE gh_issue_number=$1 ORDER BY id DESC LIMIT 1;" 2>/dev/null || true)}"
 AGENT_ID="${3:-director:workflow:${AIRL_USER}:01}"
 
 if [[ -z "$REPO" ]]; then
@@ -28,17 +28,17 @@ if [[ -z "$REPO" ]]; then
 fi
 
 # Read issue from DB
-ROW=$(sqlite3 "$DB" "SELECT title, body, image_desc, project FROM gh_issues WHERE gh_issue_number=$NUMBER AND gh_repo='$REPO';")
+ROW=$(db_exec "$DB" "SELECT title, body, image_desc, project FROM gh_issues WHERE gh_issue_number=$NUMBER AND gh_repo='$REPO';")
 if [[ -z "$ROW" ]]; then
     echo "Error: GH issue #$NUMBER not found"
     exit 1
 fi
 
-TITLE=$(sqlite3 "$DB" "SELECT title FROM gh_issues WHERE gh_issue_number=$NUMBER AND gh_repo='$REPO';")
-RAW_BODY=$(sqlite3 "$DB" "SELECT body FROM gh_issues WHERE gh_issue_number=$NUMBER AND gh_repo='$REPO';")
+TITLE=$(db_exec "$DB" "SELECT title FROM gh_issues WHERE gh_issue_number=$NUMBER AND gh_repo='$REPO';")
+RAW_BODY=$(db_exec "$DB" "SELECT body FROM gh_issues WHERE gh_issue_number=$NUMBER AND gh_repo='$REPO';")
 BODY=$(echo "$RAW_BODY" | bash "$SCRIPT_DIR/gh-sanitize.sh")
-IMAGE_DESC=$(sqlite3 "$DB" "SELECT COALESCE(image_desc,'') FROM gh_issues WHERE gh_issue_number=$NUMBER AND gh_repo='$REPO';")
-PROJECT=$(sqlite3 "$DB" "SELECT COALESCE(project,'(unknown)') FROM gh_issues WHERE gh_issue_number=$NUMBER AND gh_repo='$REPO';")
+IMAGE_DESC=$(db_exec "$DB" "SELECT COALESCE(image_desc,'') FROM gh_issues WHERE gh_issue_number=$NUMBER AND gh_repo='$REPO';")
+PROJECT=$(db_exec "$DB" "SELECT COALESCE(project,'(unknown)') FROM gh_issues WHERE gh_issue_number=$NUMBER AND gh_repo='$REPO';")
 
 PLAN_FILE="$ARTIFACTS_DIR/GH-${NUMBER}-plan.md"
 
@@ -99,23 +99,23 @@ $(cat "$PLAN_FILE")
     COMMENT_ID=$(gh issue view "$NUMBER" --repo "$REPO" --json comments \
         --jq '.comments[-1].id // .comments[-1].databaseId // ""' 2>/dev/null || echo "")
 
-    sqlite3 "$DB" "
+    db_exec "$DB" "
 UPDATE gh_issues
 SET workflow_stage='plan_review', plan_comment_id='$COMMENT_ID', updated_at=datetime('now')
 WHERE gh_issue_number=$NUMBER AND gh_repo='$REPO';
 "
     echo "[gh-gen-plan] Plan posted to GH #$NUMBER, stage=plan_review"
     bash "$SCRIPT_DIR/audit-log.sh" "director:workflow:01" "gh-plan-posted" "gh#$NUMBER" "Plan comment posted, awaiting /approve plan"
-    sqlite3 "$DB" "UPDATE gh_issues SET processing_by=NULL, processing_since=NULL
+    db_exec "$DB" "UPDATE gh_issues SET processing_by=NULL, processing_since=NULL
         WHERE gh_issue_number=$NUMBER AND gh_repo='$REPO';" 2>/dev/null || true
 else
     # No GH access — just save locally and advance stage
-    sqlite3 "$DB" "
+    db_exec "$DB" "
 UPDATE gh_issues
 SET workflow_stage='plan_review', updated_at=datetime('now')
 WHERE gh_issue_number=$NUMBER AND gh_repo='$REPO';
 "
     echo "[gh-gen-plan] Plan saved locally (no gh access). Stage=plan_review. File: $PLAN_FILE"
-    sqlite3 "$DB" "UPDATE gh_issues SET processing_by=NULL, processing_since=NULL
+    db_exec "$DB" "UPDATE gh_issues SET processing_by=NULL, processing_since=NULL
         WHERE gh_issue_number=$NUMBER AND gh_repo='$REPO';" 2>/dev/null || true
 fi

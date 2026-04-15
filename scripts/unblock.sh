@@ -20,26 +20,27 @@ fi
 SPEC_ID="$1"
 
 # Validate spec exists
-SPEC_STATUS=$(sqlite3 "$DB" "SELECT status FROM req_specs WHERE spec_id='$SPEC_ID';")
+SPEC_STATUS=$(db_exec "$DB" "SELECT status FROM req_specs WHERE spec_id='$SPEC_ID';")
 if [[ -z "$SPEC_STATUS" ]]; then
     echo "Error: Requirement Spec '$SPEC_ID' not found."; exit 1
 fi
 
-# Mark spec as completed
-sqlite3 "$DB" "UPDATE req_specs SET status='completed', updated_at=datetime('now') WHERE spec_id='$SPEC_ID';"
-
-# Mark blocked_workers entries as resolved
-sqlite3 "$DB" "UPDATE blocked_workers SET resolved=1 WHERE req_spec_id='$SPEC_ID';"
+# Mark spec as completed + resolve blocked_workers atomically
+db_exec "$DB" "
+BEGIN;
+UPDATE req_specs SET status='completed', updated_at=datetime('now') WHERE spec_id='$SPEC_ID';
+UPDATE blocked_workers SET resolved=1 WHERE req_spec_id='$SPEC_ID';
+COMMIT;"
 
 # Find Workers who were blocked on this spec and check if all their deps are now resolved
-BLOCKED_WORKERS=$(sqlite3 "$DB" "SELECT DISTINCT worker_id FROM blocked_workers WHERE req_spec_id='$SPEC_ID';")
+BLOCKED_WORKERS=$(db_exec "$DB" "SELECT DISTINCT worker_id FROM blocked_workers WHERE req_spec_id='$SPEC_ID';")
 
 UNBLOCKED=""
 for WORKER in $BLOCKED_WORKERS; do
     # Count remaining unresolved dependencies for this Worker
-    REMAINING=$(sqlite3 "$DB" "SELECT COUNT(*) FROM blocked_workers WHERE worker_id='$WORKER' AND resolved=0;")
+    REMAINING=$(db_exec "$DB" "SELECT COUNT(*) FROM blocked_workers WHERE worker_id='$WORKER' AND resolved=0;")
     if [[ "$REMAINING" -eq 0 ]]; then
-        sqlite3 "$DB" "UPDATE agents SET status='active', updated_at=datetime('now') WHERE identity='$WORKER';"
+        db_exec "$DB" "UPDATE agents SET status='active', updated_at=datetime('now') WHERE identity='$WORKER';"
         UNBLOCKED="$UNBLOCKED $WORKER"
     fi
 done

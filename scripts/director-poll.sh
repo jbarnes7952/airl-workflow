@@ -38,7 +38,7 @@ while true; do
         # (belt-and-suspenders: airl-director.sh EXIT trap is the primary mechanism)
         wait "$DIRECTOR_PID" || true
         source "$SCRIPT_DIR/lib/user.sh"
-        sqlite3 "$ROOT_DIR/db/workflow.db" \
+        db_exec "$ROOT_DIR/db/workflow.db" \
             "UPDATE agents SET status='idle', updated_at=datetime('now')
              WHERE identity='director:workflow:${AIRL_USER}:01' AND status='active';" 2>/dev/null || true
         echo "[poll] Director session ended, slot freed"

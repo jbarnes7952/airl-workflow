@@ -33,14 +33,14 @@ case "$BUMP_TYPE" in
 esac
 
 # Get current version
-CURRENT=$(sqlite3 "$DB" "SELECT major || '.' || minor || '.' || patch FROM project_versions WHERE project='$PROJECT';")
+CURRENT=$(db_exec "$DB" "SELECT major || '.' || minor || '.' || patch FROM project_versions WHERE project='$PROJECT';")
 if [[ -z "$CURRENT" ]]; then
     echo "Error: Project '$PROJECT' not found in version tracking."; exit 1
 fi
 
-MAJOR=$(sqlite3 "$DB" "SELECT major FROM project_versions WHERE project='$PROJECT';")
-MINOR=$(sqlite3 "$DB" "SELECT minor FROM project_versions WHERE project='$PROJECT';")
-PATCH=$(sqlite3 "$DB" "SELECT patch FROM project_versions WHERE project='$PROJECT';")
+MAJOR=$(db_exec "$DB" "SELECT major FROM project_versions WHERE project='$PROJECT';")
+MINOR=$(db_exec "$DB" "SELECT minor FROM project_versions WHERE project='$PROJECT';")
+PATCH=$(db_exec "$DB" "SELECT patch FROM project_versions WHERE project='$PROJECT';")
 
 # Calculate new version
 case "$BUMP_TYPE" in
@@ -52,7 +52,7 @@ esac
 NEW_VERSION="$NEW_MAJOR.$NEW_MINOR.$NEW_PATCH"
 
 # Update database
-sqlite3 "$DB" <<SQL
+db_exec "$DB" "$(cat <<SQL
 UPDATE project_versions
 SET major=$NEW_MAJOR, minor=$NEW_MINOR, patch=$NEW_PATCH,
     updated_by='$SPEC_ID', updated_at=datetime('now')
@@ -61,6 +61,7 @@ WHERE project='$PROJECT';
 INSERT INTO version_history (project, from_version, to_version, bump_type, approval_spec, issue_ref)
 VALUES ('$PROJECT', '$CURRENT', '$NEW_VERSION', '$BUMP_TYPE', '$SPEC_ID', '$ISSUE_REF');
 SQL
+)"
 
 # Write VERSION file to the project repo
 case "$PROJECT" in
@@ -138,8 +139,8 @@ if [[ -n "${SLACK_NOTIFY_ENABLED:-}" ]]; then
 fi
 
 # Close any linked GH issue
-GH_NUM=$(sqlite3 "$DB" "SELECT gh_issue_number FROM gh_issues WHERE issue_ref='$ISSUE_REF' LIMIT 1;" 2>/dev/null || true)
-GH_REPO=$(sqlite3 "$DB" "SELECT gh_repo FROM gh_issues WHERE issue_ref='$ISSUE_REF' LIMIT 1;" 2>/dev/null || true)
+GH_NUM=$(db_exec "$DB" "SELECT gh_issue_number FROM gh_issues WHERE issue_ref='$ISSUE_REF' LIMIT 1;" 2>/dev/null || true)
+GH_REPO=$(db_exec "$DB" "SELECT gh_repo FROM gh_issues WHERE issue_ref='$ISSUE_REF' LIMIT 1;" 2>/dev/null || true)
 if [[ -n "$GH_NUM" && -n "$GH_REPO" ]]; then
     MERGE_SHA=$(git -C "$REPO_PATH" rev-parse HEAD 2>/dev/null || echo "unknown")
     bash "$SCRIPT_DIR/gh-close.sh" "$GH_NUM" "$MERGE_SHA" "$NEW_VERSION" "$GH_REPO" || true

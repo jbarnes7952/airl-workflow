@@ -26,11 +26,11 @@ if [[ "$AIRL_USER" == "tbarnes" ]]; then
     MAX_SUPERVISORS=1
 fi
 
-ACTIVE_SUPERVISORS=$(sqlite3 "$DB" \
+ACTIVE_SUPERVISORS=$(db_exec "$DB" \
     "SELECT COUNT(*) FROM agents WHERE role='supervisor' AND status='active';" 2>/dev/null || echo 0)
 
 # ── Query: unblocked queued issues with active-supervisor lookup ──────────────
-ISSUES=$(sqlite3 "$DB" "
+ISSUES=$(db_exec "$DB" "
     SELECT iq.issue_ref || '|' || iq.project || '|' || iq.title || '|' ||
            COALESCE(
                (SELECT identity FROM agents

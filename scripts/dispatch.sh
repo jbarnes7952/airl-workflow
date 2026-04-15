@@ -82,7 +82,7 @@ ORPHANED=$(git -C "$REPO_PATH" worktree list 2>/dev/null | tail -n +2 | while IF
     # Skip if already merged
     git -C "$REPO_PATH" merge-base --is-ancestor "$branch" main &>/dev/null 2>&1 && continue
     # Skip if an active worker owns this branch (branch matches an active worker's issue-ref)
-    OWNER=$(sqlite3 "$DB" "
+    OWNER=$(db_exec "$DB" "
         SELECT w.worker_id FROM worktrees w
         JOIN agents a ON a.identity = w.worker_id
         WHERE w.repo LIKE '%$PROJECT%'
@@ -100,12 +100,12 @@ if [[ -n "$ORPHANED" ]]; then
 fi
 
 # Check for existing active Worker on this project (per-user, per-arch)
-ACTIVE=$(sqlite3 "$DB" "SELECT identity FROM agents WHERE project='$PROJECT' AND role='worker' AND status='active' AND user_id='$AIRL_USER' AND arch='$AIRL_ARCH' LIMIT 1;")
+ACTIVE=$(db_exec "$DB" "SELECT identity FROM agents WHERE project='$PROJECT' AND role='worker' AND status='active' AND user_id='$AIRL_USER' AND arch='$AIRL_ARCH' LIMIT 1;")
 if [[ -n "$ACTIVE" ]]; then
     echo "Error: Worker '$ACTIVE' is already active for project '$PROJECT'."
     echo "Queue the issue and wait, or check if the Worker is blocked."
     # Still add to queue but don't assign
-    sqlite3 "$DB" "INSERT OR IGNORE INTO issue_queue (project, issue_ref, creator_id, title, priority, arch_constraint, job_type, blocked_by) VALUES ('$PROJECT', '$ISSUE_REF', '$AIRL_USER', '$TITLE', $PRIORITY, $ARCH_CONSTRAINT_VAL, '$JOB_TYPE', $BLOCKED_BY_VAL);"
+    db_exec "$DB" "INSERT OR IGNORE INTO issue_queue (project, issue_ref, creator_id, title, priority, arch_constraint, job_type, blocked_by) VALUES ('$PROJECT', '$ISSUE_REF', '$AIRL_USER', '$TITLE', $PRIORITY, $ARCH_CONSTRAINT_VAL, '$JOB_TYPE', $BLOCKED_BY_VAL);"
     echo "Issue '$ISSUE_REF' queued (not assigned — active Worker exists)."
     exit 0
 fi
@@ -123,9 +123,16 @@ if [[ -n "${DIRECTOR_ID:-}" ]]; then
 else
     PARENT_VAL="NULL"
 fi
-EXISTING_ISSUE=$(sqlite3 "$DB" "SELECT issue_ref FROM issue_queue WHERE issue_ref='$ISSUE_REF' AND project='$PROJECT';")
+# Repo path uses convention: ~/repos/$PROJECT (validated above)
+REPO_PATH="~/repos/$PROJECT"
+
+# Create worktree record name (user-namespaced)
+WORKTREE_NAME="${AIRL_USER}:worker:$(echo "$PROJECT" | tr '[:upper:]' '[:lower:]'):${INSTANCE}/${ISSUE_REF}"
+
+# Atomically: register agent, assign issue, create worktree record
+EXISTING_ISSUE=$(db_exec "$DB" "SELECT issue_ref FROM issue_queue WHERE issue_ref='$ISSUE_REF' AND project='$PROJECT';")
 if [[ -n "$EXISTING_ISSUE" ]]; then
-    db_write_exec "$DB" "
+    db_exec "$DB" "
         BEGIN EXCLUSIVE;
         INSERT OR IGNORE INTO agents (identity, role, project, user_id, arch, host, parent_identity)
             VALUES ('$WORKER_ID', 'worker', '$PROJECT', '$AIRL_USER', '$AIRL_ARCH', '$AIRL_HOST', $PARENT_VAL);
@@ -133,9 +140,10 @@ if [[ -n "$EXISTING_ISSUE" ]]; then
             WHERE identity='$WORKER_ID' AND user_id='$AIRL_USER';
         UPDATE issue_queue SET status='assigned', assigned_to='$WORKER_ID', worker_user_id='$AIRL_USER', updated_at=datetime('now')
             WHERE issue_ref='$ISSUE_REF' AND project='$PROJECT';
+        INSERT INTO worktrees (name, user_id, repo, issue_ref, worker_id) VALUES ('$WORKTREE_NAME', '$AIRL_USER', '$REPO_PATH', '$ISSUE_REF', '$WORKER_ID');
         COMMIT;"
 else
-    db_write_exec "$DB" "
+    db_exec "$DB" "
         BEGIN EXCLUSIVE;
         INSERT OR IGNORE INTO agents (identity, role, project, user_id, arch, host, parent_identity)
             VALUES ('$WORKER_ID', 'worker', '$PROJECT', '$AIRL_USER', '$AIRL_ARCH', '$AIRL_HOST', $PARENT_VAL);
@@ -143,15 +151,9 @@ else
             WHERE identity='$WORKER_ID' AND user_id='$AIRL_USER';
         INSERT OR IGNORE INTO issue_queue (project, issue_ref, creator_id, worker_user_id, title, priority, status, assigned_to, arch_constraint, job_type, blocked_by)
             VALUES ('$PROJECT', '$ISSUE_REF', '$AIRL_USER', '$AIRL_USER', '$TITLE', $PRIORITY, 'assigned', '$WORKER_ID', $ARCH_CONSTRAINT_VAL, '$JOB_TYPE', $BLOCKED_BY_VAL);
+        INSERT INTO worktrees (name, user_id, repo, issue_ref, worker_id) VALUES ('$WORKTREE_NAME', '$AIRL_USER', '$REPO_PATH', '$ISSUE_REF', '$WORKER_ID');
         COMMIT;"
 fi
-
-# Repo path uses convention: ~/repos/$PROJECT (validated above)
-REPO_PATH="~/repos/$PROJECT"
-
-# Create worktree record (user-namespaced name)
-WORKTREE_NAME="${AIRL_USER}:worker:$(echo "$PROJECT" | tr '[:upper:]' '[:lower:]'):${INSTANCE}/${ISSUE_REF}"
-sqlite3 "$DB" "INSERT INTO worktrees (name, user_id, repo, issue_ref, worker_id) VALUES ('$WORKTREE_NAME', '$AIRL_USER', '$REPO_PATH', '$ISSUE_REF', '$WORKER_ID');"
 
 bash "$SCRIPT_DIR/audit-log.sh" "supervisor:workflow:01" "dispatch" "$ISSUE_REF" "Dispatched to $WORKER_ID ($PROJECT, priority $PRIORITY)"
 

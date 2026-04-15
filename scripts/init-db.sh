@@ -30,12 +30,14 @@ if [[ "${1:-}" == "--reset" ]]; then
         bash "$SCRIPT_DIR/backup-db.sh" || echo "WARNING: backup failed, proceeding with reset anyway." >&2
     fi
     echo "Resetting database..."
-    rm -f "$DB_PATH" "$DB_PATH-journal" "$DB_PATH-wal"
+    rm -f "$DB_PATH" "$DB_PATH-journal"
 fi
 
 if [[ -f "$DB_PATH" ]]; then
     echo "Database already exists at $DB_PATH"
     echo "Use --reset to recreate from schema."
+    # Enforce WAL mode + busy_timeout on existing databases
+    sqlite3 "$DB" "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;"
     # Run multi-user migration if not already applied
     if ! sqlite3 "$DB" "SELECT user_id FROM agents LIMIT 1;" &>/dev/null; then
         echo "Applying multi-user migration..."
@@ -59,8 +61,6 @@ UPDATE id_sequences SET next_value=$SPEC_COUNT    WHERE sequence_name='SPEC'    
     # Apply 002-multihost if not yet applied
     if ! sqlite3 "$DB" "SELECT version FROM schema_migrations WHERE version='002-multihost';" 2>/dev/null | grep -q '002-multihost'; then
         echo "Applying 002-multihost migration..."
-        sqlite3 "$DB" "PRAGMA journal_mode=DELETE;"
-        rm -f "${DB}-wal" "${DB}-shm"
         sqlite3 "$DB" < "$SCRIPT_DIR/../db/migrations/002-multihost.sql"
         echo "002-multihost migration applied."
     fi
@@ -138,7 +138,6 @@ INSERT OR IGNORE INTO schema_migrations (version) VALUES ('004-ci-failures');
     if [[ "$HAS_DIRECTOR" -eq 0 ]]; then
         echo "Applying migration 006-director-role..."
         sqlite3 "$DB" "
-PRAGMA journal_mode=DELETE;
 BEGIN EXCLUSIVE;
 CREATE TABLE agents_v2 (
     identity        TEXT NOT NULL,
@@ -183,11 +182,22 @@ COMMIT;
     else
         echo "Migration 008 already applied."
     fi
+    # ── Migration 013: WAL mode ────────────────────────────────────────────────
+    WAL_MIGRATED=$(sqlite3 "$DB" "SELECT COUNT(*) FROM schema_migrations WHERE version='013-wal-mode';" 2>/dev/null || echo 0)
+    if [[ "$WAL_MIGRATED" -eq 0 ]]; then
+        echo "Applying migration 013-wal-mode..."
+        sqlite3 "$DB" < "$SCRIPT_DIR/../db/migrations/013-wal-mode.sql"
+        echo "Migration 013 applied."
+    else
+        echo "Migration 013 already applied."
+    fi
     exit 0
 fi
 
 echo "Creating database from schema..."
 sqlite3 "$DB_PATH" < "$SCHEMA_PATH"
+# Enforce WAL mode (schema.sql sets it, but verify)
+sqlite3 "$DB_PATH" "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;"
 echo "Database initialized at $DB_PATH"
 
 # Verify

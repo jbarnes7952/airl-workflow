@@ -26,7 +26,7 @@ PROJECT_VAL="NULL"
 PARENT_VAL="NULL"
 [[ -n "$PARENT" ]] && PARENT_VAL="'$PARENT'"
 
-sqlite3 "$DB" "
+db_exec "$DB" "
 BEGIN EXCLUSIVE;
 INSERT OR IGNORE INTO agents (identity, user_id, role, project, status, arch, host, parent_identity, heartbeat_at)
     VALUES ('$IDENTITY', '$AIRL_USER', 'supervisor', $PROJECT_VAL, 'active', '$AIRL_ARCH', '$AIRL_HOST', $PARENT_VAL, datetime('now'));

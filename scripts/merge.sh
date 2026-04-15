@@ -19,27 +19,27 @@ SPEC_ID="$1"
 FAILED="${2:-}"
 
 # Validate Approval Spec exists and is pending
-SPEC_ROW=$(sqlite3 "$DB" "SELECT spec_id, project, repo, worker_id, issue_ref, worktree, merge_status FROM approval_specs WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';" 2>/dev/null)
+SPEC_ROW=$(db_exec "$DB" "SELECT spec_id, project, repo, worker_id, issue_ref, worktree, merge_status FROM approval_specs WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';" 2>/dev/null)
 if [[ -z "$SPEC_ROW" ]]; then
     echo "Error: Approval Spec '$SPEC_ID' not found."
     exit 1
 fi
 
-MERGE_STATUS=$(sqlite3 "$DB" "SELECT merge_status FROM approval_specs WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';")
+MERGE_STATUS=$(db_exec "$DB" "SELECT merge_status FROM approval_specs WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';")
 if [[ "$MERGE_STATUS" != "pending" ]]; then
     echo "Error: Approval Spec '$SPEC_ID' is not pending (status: $MERGE_STATUS)."
     exit 1
 fi
 
-PROJECT=$(sqlite3 "$DB" "SELECT project FROM approval_specs WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';")
-REPO=$(sqlite3 "$DB" "SELECT repo FROM approval_specs WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';")
-WORKER_ID=$(sqlite3 "$DB" "SELECT worker_id FROM approval_specs WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';")
-ISSUE_REF=$(sqlite3 "$DB" "SELECT issue_ref FROM approval_specs WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';")
-WORKTREE=$(sqlite3 "$DB" "SELECT worktree FROM approval_specs WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';")
+PROJECT=$(db_exec "$DB" "SELECT project FROM approval_specs WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';")
+REPO=$(db_exec "$DB" "SELECT repo FROM approval_specs WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';")
+WORKER_ID=$(db_exec "$DB" "SELECT worker_id FROM approval_specs WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';")
+ISSUE_REF=$(db_exec "$DB" "SELECT issue_ref FROM approval_specs WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';")
+WORKTREE=$(db_exec "$DB" "SELECT worktree FROM approval_specs WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';")
 
 if [[ "$FAILED" == "--failed" ]]; then
     # Record failure
-    sqlite3 "$DB" "UPDATE approval_specs SET merge_status='failed' WHERE spec_id='$SPEC_ID';"
+    db_exec "$DB" "UPDATE approval_specs SET merge_status='failed' WHERE spec_id='$SPEC_ID';"
     echo "Merge FAILED for $SPEC_ID. Supervisor notified."
     echo "Worker $WORKER_ID may need to remediate issue $ISSUE_REF."
     exit 1
@@ -59,13 +59,13 @@ if [[ "$PROJECT" == "AIRL" ]]; then
     COMPILER_FILES_CHANGED=$(echo "$CHANGED_FILES" | grep -cE '^(src/|bootstrap/|Cargo\.toml|Cargo\.lock)' || true)
     if [[ "${COMPILER_FILES_CHANGED:-0}" -eq 0 ]]; then
         echo "✓ AIRL fixpoint skipped — no compiler files changed (docs/tooling-only commit)"
-        sqlite3 "$DB" "UPDATE approval_specs SET fixpoint_verified=1 WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';"
+        db_exec "$DB" "UPDATE approval_specs SET fixpoint_verified=1 WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';"
     fi
 
-    FIXPOINT_OK=$(sqlite3 "$DB" "SELECT fixpoint_verified FROM approval_specs WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';")
+    FIXPOINT_OK=$(db_exec "$DB" "SELECT fixpoint_verified FROM approval_specs WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';")
     if [[ "$FIXPOINT_OK" != "1" ]]; then
         # Also check fixpoint_checks table directly
-        FIXPOINT_LOGGED=$(sqlite3 "$DB" "SELECT COUNT(*) FROM fixpoint_checks WHERE project='AIRL' AND issue_ref='$ISSUE_REF' AND stage3_pass=1;")
+        FIXPOINT_LOGGED=$(db_exec "$DB" "SELECT COUNT(*) FROM fixpoint_checks WHERE project='AIRL' AND issue_ref='$ISSUE_REF' AND stage3_pass=1;")
         if [[ "$FIXPOINT_LOGGED" == "0" ]]; then
             echo ""
             echo "╔══════════════════════════════════════════════════════════════╗"
@@ -84,7 +84,7 @@ if [[ "$PROJECT" == "AIRL" ]]; then
             exit 1
         fi
         # Fixpoint passed (logged in fixpoint_checks but spec not updated) — sync it now
-        sqlite3 "$DB" "UPDATE approval_specs SET fixpoint_verified=1, g3_verified=1 WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';"
+        db_exec "$DB" "UPDATE approval_specs SET fixpoint_verified=1, g3_verified=1 WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';"
     fi
     echo "✓ AIRL fixpoint verified — cleared to merge"
 fi
@@ -98,7 +98,7 @@ WORKTREE_PATH="$REPO_EXPANDED/.worktrees/$WORKTREE"
 if [[ ! -d "$WORKTREE_PATH" ]]; then
     echo "Error: Worktree directory not found at $WORKTREE_PATH"
     echo "Reporting failure to Supervisor."
-    sqlite3 "$DB" "UPDATE approval_specs SET merge_status='failed' WHERE spec_id='$SPEC_ID';"
+    db_exec "$DB" "UPDATE approval_specs SET merge_status='failed' WHERE spec_id='$SPEC_ID';"
     exit 1
 fi
 
@@ -110,7 +110,7 @@ echo "Worktree: $WORKTREE_PATH"
 echo ""
 
 # Update state: merge successful (atomic transaction)
-sqlite3 "$DB" <<SQL
+db_exec "$DB" "$(cat <<SQL
 BEGIN;
 UPDATE approval_specs SET merge_status='merged' WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';
 UPDATE worktrees SET status='merged', updated_at=datetime('now') WHERE name='$WORKTREE' AND user_id='$AIRL_USER';
@@ -118,9 +118,10 @@ UPDATE issue_queue SET status='completed', updated_at=datetime('now') WHERE issu
 UPDATE agents SET status='idle', updated_at=datetime('now') WHERE identity='$WORKER_ID' AND user_id='$AIRL_USER';
 COMMIT;
 SQL
+)"
 
 # Read bump_type from the approval spec artifact
-ARTIFACT_PATH=$(sqlite3 "$DB" "SELECT artifact_path FROM approval_specs WHERE spec_id='$SPEC_ID';")
+ARTIFACT_PATH=$(db_exec "$DB" "SELECT artifact_path FROM approval_specs WHERE spec_id='$SPEC_ID';")
 BUMP_TYPE=""
 if [[ -n "$ARTIFACT_PATH" && -f "$ARTIFACT_PATH" ]]; then
     BUMP_TYPE=$(grep '| bump_type' "$ARTIFACT_PATH" | awk -F'|' '{print $3}' | xargs)

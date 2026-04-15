@@ -57,17 +57,21 @@ else
     G3_CLAUSE="0"
 fi
 
-# Generate Approval Spec ID using DB sequence (no race conditions)
+# Generate Approval Spec ID + insert atomically
 YEAR=$(date +%Y)
-NEXT_ID=$(sqlite3 "$DB" "UPDATE id_sequences SET next_value=next_value+1 WHERE sequence_name='APPROVE' AND user_id='$AIRL_USER' RETURNING next_value;")
-SPEC_ID=$(printf "APPROVE-%s-%s-%03d" "$AIRL_USER" "$YEAR" "$NEXT_ID")
-
 # Escape single quotes for SQLite (double them)
 SUMMARY_SQL="${SUMMARY//\'/\'\'}"
 TEST_RESULTS_SQL="${TEST_RESULTS//\'/\'\'}"
 
-# Insert Approval Spec into database
-sqlite3 "$DB" "INSERT INTO approval_specs (spec_id, project, repo, worker_id, issue_ref, worktree, summary, test_results, g3_verified, critic_status, merge_status, user_id) VALUES ('$SPEC_ID', '$PROJECT', '$REPO', '$WORKER_ID', '$ISSUE_REF', '$WORKTREE', '$SUMMARY_SQL', '$TEST_RESULTS_SQL', $G3_CLAUSE, '$CRITIC_STATUS', 'pending', '$AIRL_USER');"
+NEXT_ID=$(db_exec "$DB" "UPDATE id_sequences SET next_value=next_value+1 WHERE sequence_name='APPROVE' AND user_id='$AIRL_USER' RETURNING next_value;")
+SPEC_ID=$(printf "APPROVE-%s-%s-%03d" "$AIRL_USER" "$YEAR" "$NEXT_ID")
+
+# Compute artifact path ahead of time so INSERT includes it
+APPROVAL_DIR="$ROOT_DIR/artifacts/approvals"
+mkdir -p "$APPROVAL_DIR"
+APPROVAL_PATH="$APPROVAL_DIR/$SPEC_ID.md"
+
+db_exec "$DB" "INSERT INTO approval_specs (spec_id, project, repo, worker_id, issue_ref, worktree, summary, test_results, g3_verified, critic_status, merge_status, artifact_path, user_id) VALUES ('$SPEC_ID', '$PROJECT', '$REPO', '$WORKER_ID', '$ISSUE_REF', '$WORKTREE', '$SUMMARY_SQL', '$TEST_RESULTS_SQL', $G3_CLAUSE, '$CRITIC_STATUS', 'pending', '$APPROVAL_PATH', '$AIRL_USER');"
 
 # Read Critic notes if review exists
 REVIEW_PATH="$ROOT_DIR/artifacts/reviews/$SUBMISSION_ID-review.md"
@@ -77,10 +81,6 @@ if [[ -f "$REVIEW_PATH" ]]; then
 fi
 
 # Write Approval Spec artifact
-APPROVAL_DIR="$ROOT_DIR/artifacts/approvals"
-mkdir -p "$APPROVAL_DIR"
-APPROVAL_PATH="$APPROVAL_DIR/$SPEC_ID.md"
-
 cat > "$APPROVAL_PATH" << EOF
 # Approval Spec: $SPEC_ID
 
@@ -114,8 +114,6 @@ _(Listed by Worker in submission)_
 
 $CRITIC_SECTION
 EOF
-
-sqlite3 "$DB" "UPDATE approval_specs SET artifact_path='$APPROVAL_PATH' WHERE spec_id='$SPEC_ID';"
 
 # Update submission artifact
 sedi "s/- \[ \] Approver checklist complete/- [x] Approver checklist complete/" "$ARTIFACT_PATH"

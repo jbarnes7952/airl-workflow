@@ -16,7 +16,7 @@ if [[ -z "$IDENTITY" ]]; then
     exit 1
 fi
 
-sqlite3 "$DB" "
+db_exec "$DB" "
 UPDATE agents SET status='idle', updated_at=datetime('now')
 WHERE identity='$IDENTITY' AND user_id='$AIRL_USER';"
 

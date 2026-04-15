@@ -22,7 +22,7 @@ SPEC_ID="$1"
 REASON="$2"
 
 # Validate Approval Spec exists and was merged
-MERGE_STATUS=$(sqlite3 "$DB" "SELECT merge_status FROM approval_specs WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';" 2>/dev/null)
+MERGE_STATUS=$(db_exec "$DB" "SELECT merge_status FROM approval_specs WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';" 2>/dev/null)
 if [[ -z "$MERGE_STATUS" ]]; then
     echo "Error: Approval Spec '$SPEC_ID' not found."; exit 1
 fi
@@ -30,11 +30,11 @@ if [[ "$MERGE_STATUS" != "merged" ]]; then
     echo "Error: Approval Spec '$SPEC_ID' has status '$MERGE_STATUS' — can only revert merged specs."; exit 1
 fi
 
-PROJECT=$(sqlite3 "$DB" "SELECT project FROM approval_specs WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';")
-REPO=$(sqlite3 "$DB" "SELECT repo FROM approval_specs WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';")
-ISSUE_REF=$(sqlite3 "$DB" "SELECT issue_ref FROM approval_specs WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';")
-WORKER_ID=$(sqlite3 "$DB" "SELECT worker_id FROM approval_specs WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';")
-SUMMARY=$(sqlite3 "$DB" "SELECT summary FROM approval_specs WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';")
+PROJECT=$(db_exec "$DB" "SELECT project FROM approval_specs WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';")
+REPO=$(db_exec "$DB" "SELECT repo FROM approval_specs WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';")
+ISSUE_REF=$(db_exec "$DB" "SELECT issue_ref FROM approval_specs WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';")
+WORKER_ID=$(db_exec "$DB" "SELECT worker_id FROM approval_specs WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';")
+SUMMARY=$(db_exec "$DB" "SELECT summary FROM approval_specs WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';")
 
 REPO_EXPANDED="${REPO/#\~/$HOME}"
 
@@ -52,10 +52,11 @@ echo "  4. Use commit message: 'revert: $ISSUE_REF — $REASON'"
 echo ""
 
 # Update state: mark as failed, re-open issue, reactivate worker
-sqlite3 "$DB" <<SQL
+db_exec "$DB" "$(cat <<SQL
 UPDATE approval_specs SET merge_status='failed' WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';
 UPDATE issue_queue SET status='assigned', updated_at=datetime('now') WHERE issue_ref='$ISSUE_REF' AND creator_id='$AIRL_USER';
 SQL
+)"
 
 # Log the revert as an audit event
 bash "$SCRIPT_DIR/audit-log.sh" "merger:workflow:01" "revert" "$SPEC_ID" "Reverted: $REASON" 2>/dev/null || true
@@ -64,10 +65,10 @@ bash "$SCRIPT_DIR/audit-log.sh" "merger:workflow:01" "revert" "$SPEC_ID" "Revert
 YEAR=$(date +%Y)
 ESC_DIR="$ROOT_DIR/artifacts/escalations"
 mkdir -p "$ESC_DIR"
-NEXT_ID=$(sqlite3 "$DB" "UPDATE id_sequences SET next_value=next_value+1 WHERE sequence_name='ESC' AND user_id='$AIRL_USER' RETURNING next_value;" 2>/dev/null || echo "1")
+NEXT_ID=$(db_exec "$DB" "UPDATE id_sequences SET next_value=next_value+1 WHERE sequence_name='ESC' AND user_id='$AIRL_USER' RETURNING next_value;" 2>/dev/null || echo "1")
 REPORT_ID=$(printf "ESC-%s-%s-%03d" "$AIRL_USER" "$YEAR" "$NEXT_ID")
 
-sqlite3 "$DB" "INSERT INTO escalations (report_id, submission_type, worker_id, issue_ref, reason, recommended_action, user_id) VALUES ('$REPORT_ID', 'code_change', '$WORKER_ID', '$ISSUE_REF', 'extensive_rework', 'user_decision', '$AIRL_USER');" 2>/dev/null || true
+db_exec "$DB" "INSERT INTO escalations (report_id, submission_type, worker_id, issue_ref, reason, recommended_action, user_id) VALUES ('$REPORT_ID', 'code_change', '$WORKER_ID', '$ISSUE_REF', 'extensive_rework', 'user_decision', '$AIRL_USER');" 2>/dev/null || true
 
 cat > "$ESC_DIR/$REPORT_ID.md" << EOF
 # Revert Report: $REPORT_ID

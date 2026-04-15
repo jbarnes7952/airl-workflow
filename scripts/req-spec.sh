@@ -49,13 +49,13 @@ case "$PRIORITY" in
 esac
 
 # Validate Worker exists
-WORKER_STATUS=$(sqlite3 "$DB" "SELECT status FROM agents WHERE identity='$WORKER_ID';")
+WORKER_STATUS=$(db_exec "$DB" "SELECT status FROM agents WHERE identity='$WORKER_ID';")
 if [[ -z "$WORKER_STATUS" ]]; then
     echo "Error: Worker '$WORKER_ID' not found."; exit 1
 fi
 
 # Get source repo
-SOURCE_PROJECT=$(sqlite3 "$DB" "SELECT project FROM agents WHERE identity='$WORKER_ID';")
+SOURCE_PROJECT=$(db_exec "$DB" "SELECT project FROM agents WHERE identity='$WORKER_ID';")
 SOURCE_REPO="repos/$SOURCE_PROJECT"
 
 # Validate target != source
@@ -70,18 +70,19 @@ TARGET_PATH="repos/$TARGET_REPO"
 YEAR=$(date +%Y)
 SPEC_DIR="$ROOT_DIR/artifacts/req-specs"
 mkdir -p "$SPEC_DIR"
-NEXT_ID=$(sqlite3 "$DB" "UPDATE id_sequences SET next_value=next_value+1 WHERE sequence_name='REQ' AND user_id='$AIRL_USER' RETURNING next_value;")
+NEXT_ID=$(db_exec "$DB" "UPDATE id_sequences SET next_value=next_value+1 WHERE sequence_name='REQ' AND user_id='$AIRL_USER' RETURNING next_value;")
 SPEC_ID=$(printf "REQ-%s-%s-%03d" "$AIRL_USER" "$YEAR" "$NEXT_ID")
 
 # Insert into database
-sqlite3 "$DB" "INSERT INTO req_specs (spec_id, requesting_agent, source_repo, target_repo, reason, proposed_change, priority, artifact_path, user_id) VALUES ('$SPEC_ID', '$WORKER_ID', '$SOURCE_REPO', '$TARGET_PATH', '$REASON', '$PROPOSED_CHANGE', '$PRIORITY', '$SPEC_DIR/$SPEC_ID.md', '$AIRL_USER');"
+db_exec "$DB" "INSERT INTO req_specs (spec_id, requesting_agent, source_repo, target_repo, reason, proposed_change, priority, artifact_path, user_id) VALUES ('$SPEC_ID', '$WORKER_ID', '$SOURCE_REPO', '$TARGET_PATH', '$REASON', '$PROPOSED_CHANGE', '$PRIORITY', '$SPEC_DIR/$SPEC_ID.md', '$AIRL_USER');"
 
 # Block the Worker if requested
 if [[ -n "$BLOCK_FLAG" ]]; then
-    sqlite3 "$DB" <<SQL
+    db_exec "$DB" "$(cat <<SQL
 INSERT INTO blocked_workers (worker_id, req_spec_id) VALUES ('$WORKER_ID', '$SPEC_ID');
 UPDATE agents SET status='blocked', updated_at=datetime('now') WHERE identity='$WORKER_ID';
 SQL
+)"
 fi
 
 # Write artifact

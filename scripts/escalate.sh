@@ -65,11 +65,14 @@ WORKER_ID=$(grep '| worker_id' "$ARTIFACT_PATH" | awk -F'|' '{print $3}' | xargs
 ISSUE_REF=$(grep '| issue_ref' "$ARTIFACT_PATH" | awk -F'|' '{print $3}' | xargs)
 SUB_TYPE=$(grep '| submission_type' "$ARTIFACT_PATH" | awk -F'|' '{print $3}' | xargs)
 
-# Generate Escalation Report ID using DB sequence (no race conditions)
+# Generate Escalation Report ID + insert atomically
 YEAR=$(date +%Y)
 ESC_DIR="$ROOT_DIR/artifacts/escalations"
 mkdir -p "$ESC_DIR"
-NEXT_ID=$(sqlite3 "$DB" "UPDATE id_sequences SET next_value=next_value+1 WHERE sequence_name='ESC' AND user_id='$AIRL_USER' RETURNING next_value;")
+
+CRITIC_CAT_SQL=$(if [[ -n "$CRITIC_CATEGORY" ]]; then echo "'$CRITIC_CATEGORY'"; else echo "NULL"; fi)
+
+NEXT_ID=$(db_exec "$DB" "UPDATE id_sequences SET next_value=next_value+1 WHERE sequence_name='ESC' AND user_id='$AIRL_USER' RETURNING next_value;")
 REPORT_ID=$(printf "ESC-%s-%s-%03d" "$AIRL_USER" "$YEAR" "$NEXT_ID")
 
 # Read Critic output if available
@@ -80,7 +83,7 @@ if [[ -f "$REVIEW_PATH" ]]; then
 fi
 
 # Insert escalation into database
-sqlite3 "$DB" "INSERT INTO escalations (report_id, submission_type, worker_id, issue_ref, reason, critic_category, recommended_action, artifact_path, user_id) VALUES ('$REPORT_ID', '$SUB_TYPE', '$WORKER_ID', '$ISSUE_REF', '$REASON', $(if [[ -n "$CRITIC_CATEGORY" ]]; then echo "'$CRITIC_CATEGORY'"; else echo "NULL"; fi), '$RECOMMENDED_ACTION', '$ESC_DIR/$REPORT_ID.md', '$AIRL_USER');"
+db_exec "$DB" "INSERT INTO escalations (report_id, submission_type, worker_id, issue_ref, reason, critic_category, recommended_action, artifact_path, user_id) VALUES ('$REPORT_ID', '$SUB_TYPE', '$WORKER_ID', '$ISSUE_REF', '$REASON', $CRITIC_CAT_SQL, '$RECOMMENDED_ACTION', '$ESC_DIR/$REPORT_ID.md', '$AIRL_USER');"
 
 # Write Escalation Report artifact
 cat > "$ESC_DIR/$REPORT_ID.md" << EOF

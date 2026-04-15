@@ -61,7 +61,7 @@ fi
 YEAR=$(date +%Y)
 SPEC_DIR="$ROOT_DIR/artifacts/specs"
 mkdir -p "$SPEC_DIR"
-NEXT_ID=$(sqlite3 "$DB" "UPDATE id_sequences SET next_value=next_value+1 WHERE sequence_name='SPEC' AND user_id='$AIRL_USER' RETURNING next_value;")
+NEXT_ID=$(db_exec "$DB" "UPDATE id_sequences SET next_value=next_value+1 WHERE sequence_name='SPEC' AND user_id='$AIRL_USER' RETURNING next_value;")
 SPEC_ID=$(printf "SPEC-%s-%s-%03d" "$AIRL_USER" "$YEAR" "$NEXT_ID")
 
 # Write spec artifact
@@ -97,7 +97,7 @@ CREATED_ISSUES=""
 if [[ ${#ISSUES[@]} -gt 0 && -n "$PROJECT" ]]; then
     for issue_title in "${ISSUES[@]}"; do
         # Generate issue ref from spec ID (per-user to avoid cross-user collisions)
-        ISSUE_NUM=$(sqlite3 "$DB" "SELECT COALESCE(MAX(CAST(SUBSTR(issue_ref, 7) AS INTEGER)), 0) + 1 FROM issue_queue WHERE creator_id='$AIRL_USER';")
+        ISSUE_NUM=$(db_exec "$DB" "SELECT COALESCE(MAX(CAST(SUBSTR(issue_ref, 7) AS INTEGER)), 0) + 1 FROM issue_queue WHERE creator_id='$AIRL_USER';")
         ISSUE_REF=$(printf "issue-%03d" "$ISSUE_NUM")
 
         # Determine priority
@@ -109,7 +109,7 @@ if [[ ${#ISSUES[@]} -gt 0 && -n "$PROJECT" ]]; then
             P=50
         fi
 
-        sqlite3 "$DB" "INSERT INTO issue_queue (project, issue_ref, creator_id, title, priority) VALUES ('$PROJECT', '$ISSUE_REF', '$AIRL_USER', '$issue_title', $P);"
+        db_exec "$DB" "INSERT INTO issue_queue (project, issue_ref, creator_id, title, priority) VALUES ('$PROJECT', '$ISSUE_REF', '$AIRL_USER', '$issue_title', $P);"
         CREATED_ISSUES="$CREATED_ISSUES\n  - $ISSUE_REF: $issue_title (priority $P)"
     done
 fi

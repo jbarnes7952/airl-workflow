@@ -25,7 +25,7 @@ if [[ "$CRITIC_STATUS" == "blocked" ]]; then
 fi
 
 # Validate spec exists (scoped to this user)
-SPEC_STATUS=$(sqlite3 "$DB" "SELECT status FROM req_specs WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';")
+SPEC_STATUS=$(db_exec "$DB" "SELECT status FROM req_specs WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';")
 if [[ -z "$SPEC_STATUS" ]]; then
     echo "Error: Requirement Spec '$SPEC_ID' not found."; exit 1
 fi
@@ -34,17 +34,17 @@ if [[ "$SPEC_STATUS" != "pending_review" ]]; then
 fi
 
 # Get spec details
-REQUESTING=$(sqlite3 "$DB" "SELECT requesting_agent FROM req_specs WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';")
-TARGET=$(sqlite3 "$DB" "SELECT target_repo FROM req_specs WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';")
+REQUESTING=$(db_exec "$DB" "SELECT requesting_agent FROM req_specs WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';")
+TARGET=$(db_exec "$DB" "SELECT target_repo FROM req_specs WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';")
 
 # Update status to approved
-sqlite3 "$DB" "UPDATE req_specs SET status='approved', updated_at=datetime('now') WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';"
+db_exec "$DB" "UPDATE req_specs SET status='approved', updated_at=datetime('now') WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';"
 
 # Generate approval record using DB sequence (no race conditions)
 YEAR=$(date +%Y)
 APPROVAL_DIR="$ROOT_DIR/artifacts/req-specs"
 mkdir -p "$APPROVAL_DIR"
-NEXT_ID=$(sqlite3 "$DB" "UPDATE id_sequences SET next_value=next_value+1 WHERE sequence_name='REQ' AND user_id='$AIRL_USER' RETURNING next_value;")
+NEXT_ID=$(db_exec "$DB" "UPDATE id_sequences SET next_value=next_value+1 WHERE sequence_name='REQ' AND user_id='$AIRL_USER' RETURNING next_value;")
 APPROVAL_ID=$(printf "REQ-APPROVE-%s-%s-%03d" "$AIRL_USER" "$YEAR" "$NEXT_ID")
 
 cat >> "$APPROVAL_DIR/$SPEC_ID.md" << EOF

@@ -320,10 +320,10 @@ if [[ $FAIL -gt 0 ]]; then
         YEAR=$(date +%Y)
         ESC_DIR="$ROOT_DIR/artifacts/escalations"
         mkdir -p "$ESC_DIR"
-        NEXT_ID=$(sqlite3 "$DB" "UPDATE id_sequences SET next_value=next_value+1 WHERE sequence_name='ESC' AND user_id='$AIRL_USER' RETURNING next_value;" 2>/dev/null || echo "1")
+        NEXT_ID=$(db_exec "$DB" "UPDATE id_sequences SET next_value=next_value+1 WHERE sequence_name='ESC' AND user_id='$AIRL_USER' RETURNING next_value;" 2>/dev/null || echo "1")
         REPORT_ID=$(printf "ESC-%s-%s-%03d" "$AIRL_USER" "$YEAR" "$NEXT_ID")
 
-        sqlite3 "$DB" "INSERT INTO escalations (report_id, submission_type, worker_id, issue_ref, reason, recommended_action, user_id) VALUES ('$REPORT_ID', 'code_change', 'cascade', 'cascade-$TRIGGER-$proj', 'cross_repo', 'user_decision', '$AIRL_USER');" 2>/dev/null || true
+        db_exec "$DB" "INSERT INTO escalations (report_id, submission_type, worker_id, issue_ref, reason, recommended_action, user_id) VALUES ('$REPORT_ID', 'code_change', 'cascade', 'cascade-$TRIGGER-$proj', 'cross_repo', 'user_decision', '$AIRL_USER');" 2>/dev/null || true
 
         cat > "$ESC_DIR/$REPORT_ID.md" << EOF
 # Cascade Failure: $REPORT_ID

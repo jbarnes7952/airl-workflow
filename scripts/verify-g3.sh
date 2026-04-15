@@ -32,7 +32,7 @@ PROJECT="$2"
 # AIRLOS uses C toolchain — skip g3 verification
 if [[ "$PROJECT" == "AIRLOS" ]]; then
     echo "Project $PROJECT does not use g3 — verification N/A."
-    sqlite3 "$DB" "INSERT INTO compiler_checks (worker_id, project, verified) VALUES ('$WORKER_ID', '$PROJECT', 1);"
+    db_exec "$DB" "INSERT INTO compiler_checks (worker_id, project, verified) VALUES ('$WORKER_ID', '$PROJECT', 1);"
     exit 0
 fi
 
@@ -73,7 +73,7 @@ if [[ -x "$G3_PATH" ]]; then
     rm -f "$SMOKE_SRC" "$SMOKE_BIN" /tmp/g3-verify.log
 fi
 
-sqlite3 "$DB" "INSERT INTO compiler_checks (worker_id, project, verified) VALUES ('$WORKER_ID', '$PROJECT', $VERIFIED);"
+db_exec "$DB" "INSERT INTO compiler_checks (worker_id, project, verified) VALUES ('$WORKER_ID', '$PROJECT', $VERIFIED);"
 
 if [[ "$VERIFIED" -eq 1 ]]; then
     echo "g3 compiler verified at $G3_PATH for project $PROJECT."

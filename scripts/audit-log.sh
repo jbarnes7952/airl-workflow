@@ -30,4 +30,4 @@ DETAIL_ESC="${DETAIL//\'/\'\'}"
 ACTOR_ESC="${ACTOR//\'/\'\'}"
 TARGET_ESC="${TARGET//\'/\'\'}"
 
-sqlite3 "$DB" "INSERT INTO audit_log (actor, action, target, detail) VALUES ('$ACTOR_ESC', '$ACTION', '$TARGET_ESC', '$DETAIL_ESC');"
+db_exec "$DB" "INSERT INTO audit_log (actor, action, target, detail) VALUES ('$ACTOR_ESC', '$ACTION', '$TARGET_ESC', '$DETAIL_ESC');"

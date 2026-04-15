@@ -18,7 +18,7 @@ fi
 
 STAGE="$1"
 NUMBER="$2"
-REPO="${3:-$(sqlite3 "$DB" "SELECT gh_repo FROM gh_issues WHERE gh_issue_number=$2 ORDER BY id DESC LIMIT 1;" 2>/dev/null || true)}"
+REPO="${3:-$(db_exec "$DB" "SELECT gh_repo FROM gh_issues WHERE gh_issue_number=$2 ORDER BY id DESC LIMIT 1;" 2>/dev/null || true)}"
 DECISION="${4:-approve}"
 
 if [[ -z "$REPO" ]]; then
@@ -26,8 +26,8 @@ if [[ -z "$REPO" ]]; then
     exit 1
 fi
 
-PROJECT=$(sqlite3 "$DB" "SELECT COALESCE(project,'') FROM gh_issues WHERE gh_issue_number=$NUMBER AND gh_repo='$REPO';")
-CURRENT_STAGE=$(sqlite3 "$DB" "SELECT workflow_stage FROM gh_issues WHERE gh_issue_number=$NUMBER AND gh_repo='$REPO';")
+PROJECT=$(db_exec "$DB" "SELECT COALESCE(project,'') FROM gh_issues WHERE gh_issue_number=$NUMBER AND gh_repo='$REPO';")
+CURRENT_STAGE=$(db_exec "$DB" "SELECT workflow_stage FROM gh_issues WHERE gh_issue_number=$NUMBER AND gh_repo='$REPO';")
 
 case "$STAGE" in
 plan)
@@ -36,7 +36,7 @@ plan)
         exit 0
     fi
     if [[ "$DECISION" == "reject" ]]; then
-        sqlite3 "$DB" "UPDATE gh_issues SET workflow_stage='rejected', updated_at=datetime('now')
+        db_exec "$DB" "UPDATE gh_issues SET workflow_stage='rejected', updated_at=datetime('now')
                        WHERE gh_issue_number=$NUMBER AND gh_repo='$REPO';"
         if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
             gh issue comment "$NUMBER" --repo "$REPO" \
@@ -47,7 +47,7 @@ plan)
         bash "$SCRIPT_DIR/audit-log.sh" "$AIRL_USER" "gh-plan-rejected" "gh#$NUMBER" "Plan rejected and closed"
         exit 0
     fi
-    sqlite3 "$DB" "
+    db_exec "$DB" "
 UPDATE gh_issues SET workflow_stage='spec_pending', updated_at=datetime('now')
 WHERE gh_issue_number=$NUMBER AND gh_repo='$REPO';
 "
@@ -62,7 +62,7 @@ spec)
         exit 0
     fi
     if [[ "$DECISION" == "reject" ]]; then
-        sqlite3 "$DB" "UPDATE gh_issues SET workflow_stage='rejected', updated_at=datetime('now')
+        db_exec "$DB" "UPDATE gh_issues SET workflow_stage='rejected', updated_at=datetime('now')
                        WHERE gh_issue_number=$NUMBER AND gh_repo='$REPO';"
         if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
             gh issue comment "$NUMBER" --repo "$REPO" \
@@ -128,7 +128,7 @@ EOF
 )
 
     if [[ -z "$ISSUE_TITLES" ]]; then
-        TITLE=$(sqlite3 "$DB" "SELECT title FROM gh_issues WHERE gh_issue_number=$NUMBER AND gh_repo='$REPO';")
+        TITLE=$(db_exec "$DB" "SELECT title FROM gh_issues WHERE gh_issue_number=$NUMBER AND gh_repo='$REPO';")
         ISSUE_TITLES="$TITLE"
     fi
 
@@ -142,10 +142,10 @@ EOF
     bash "$SCRIPT_DIR/intake.sh" "${INTAKE_ARGS[@]}"
 
     # Get the first assigned issue_ref from the DB (most recently created for this project)
-    FIRST_ISSUE_REF=$(sqlite3 "$DB" \
+    FIRST_ISSUE_REF=$(db_exec "$DB" \
         "SELECT issue_ref FROM issue_queue WHERE project='$PROJECT' AND creator_id='$AIRL_USER' ORDER BY id DESC LIMIT 1;")
 
-    sqlite3 "$DB" "
+    db_exec "$DB" "
 UPDATE gh_issues
 SET workflow_stage='dispatched', issue_ref='$FIRST_ISSUE_REF', updated_at=datetime('now')
 WHERE gh_issue_number=$NUMBER AND gh_repo='$REPO';
