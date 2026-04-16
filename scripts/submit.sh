@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Worker submits completed work to the Approver for review
-# Usage: submit.sh <worker-id> <issue-ref> <summary> <test-results> <bump-type> [g3-verified]
+# Usage: submit.sh <worker-id> <issue-ref> <summary> <test-results> <bump-type> [g3-verified] [worktree]
 #
 # Records the submission and routes it to the Approver + Critic review gate.
 # The Approver then decides: approve → Merger, fix request → Worker, or escalate → Supervisor.
@@ -12,13 +12,14 @@ DB="$ROOT_DIR/db/workflow.db"
 source "$SCRIPT_DIR/lib/user.sh"
 
 if [[ $# -lt 5 ]]; then
-    echo "Usage: submit.sh <worker-id> <issue-ref> <summary> <test-results> <bump-type> [g3-verified]"
+    echo "Usage: submit.sh <worker-id> <issue-ref> <summary> <test-results> <bump-type> [g3-verified] [worktree]"
     echo "  worker-id:    Worker identity (e.g., worker:cairli:01)"
     echo "  issue-ref:    Issue identifier (e.g., issue-42)"
     echo "  summary:      One-paragraph description of the change"
     echo "  test-results: Summary of test runs and coverage"
     echo "  bump-type:    patch | minor | major (semver bump on acceptance)"
     echo "  g3-verified:  1 if g3 compiler was used, 0 if not, omit for AIRL"
+    echo "  worktree:     Explicit worktree name override (for batch submissions)"
     exit 1
 fi
 
@@ -28,6 +29,7 @@ SUMMARY="$3"
 TEST_RESULTS="$4"
 BUMP_TYPE="$5"
 G3_VERIFIED="${6:-}"
+WORKTREE_OVERRIDE="${7:-}"
 
 # Extract project name (lowercase) from worker identity for SQL filtering.
 # Worker ID format: worker:{project_lower}:{user}:{arch}:{instance}
@@ -62,14 +64,25 @@ PROJECT=$(db_exec "$DB" "SELECT project FROM issue_queue WHERE issue_ref='$ISSUE
 REPO=$(db_exec "$DB" "SELECT repo FROM worktrees WHERE issue_ref='$ISSUE_REF' AND worker_id='$WORKER_ID' AND user_id='$AIRL_USER';")
 WORKTREE=$(db_exec "$DB" "SELECT name FROM worktrees WHERE issue_ref='$ISSUE_REF' AND worker_id='$WORKER_ID' AND user_id='$AIRL_USER';")
 
+# Apply explicit override if provided
+if [[ -n "${WORKTREE_OVERRIDE:-}" ]]; then
+    WORKTREE="$WORKTREE_OVERRIDE"
+elif [[ -z "$WORKTREE" ]]; then
+    # Fallback: find any active/submitted worktree for this worker on the same project
+    WORKTREE=$(db_exec "$DB" "SELECT w.name FROM worktrees w JOIN issue_queue iq ON w.issue_ref=iq.issue_ref WHERE w.worker_id='$WORKER_ID' AND w.user_id='$AIRL_USER' AND w.status IN ('active','submitted') AND LOWER(iq.project)='$WORKER_PROJECT_LOWER' LIMIT 1;")
+fi
+
+if [[ -z "$WORKTREE" ]]; then
+    echo "Warning: No worktree found for worker '$WORKER_ID' and issue '$ISSUE_REF'. Proceeding without worktree."
+fi
+
 # Mark worktree as submitted + allocate submission ID atomically
 YEAR=$(date +%Y)
 SUB_DIR="$ROOT_DIR/artifacts/submissions"
 mkdir -p "$SUB_DIR"
-db_exec "$DB" "
-BEGIN;
-UPDATE worktrees SET status='submitted', updated_at=datetime('now') WHERE name='$WORKTREE' AND user_id='$AIRL_USER';
-COMMIT;"
+if [[ -n "$WORKTREE" ]]; then
+    db_exec "$DB" "UPDATE worktrees SET status='submitted', updated_at=datetime('now') WHERE name='$WORKTREE' AND user_id='$AIRL_USER';"
+fi
 NEXT_ID=$(db_exec "$DB" "UPDATE id_sequences SET next_value=next_value+1 WHERE sequence_name='SUB' AND user_id='$AIRL_USER' RETURNING next_value;")
 SUBMISSION_ID=$(printf "SUB-%s-%s-%03d" "$AIRL_USER" "$YEAR" "$NEXT_ID")
 

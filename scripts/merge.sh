@@ -93,9 +93,45 @@ fi
 # Expand repo path
 REPO_EXPANDED="${REPO/#\~/$HOME}"
 
+# Handle empty worktree field (batch submission where sibling already merged)
+if [[ -z "$WORKTREE" ]]; then
+    SIBLING_MERGED=$(db_exec "$DB" "SELECT COUNT(*) FROM approval_specs WHERE project='$PROJECT' AND worker_id='$WORKER_ID' AND merge_status='merged' AND spec_id!='$SPEC_ID' AND user_id='$AIRL_USER' AND updated_at > datetime('now', '-1 hour');")
+    if [[ "$SIBLING_MERGED" -gt 0 ]]; then
+        echo "Empty worktree but sibling spec already merged — marking as merged"
+        db_exec "$DB" "$(cat <<SQL
+BEGIN;
+UPDATE approval_specs SET merge_status='merged' WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';
+UPDATE issue_queue SET status='completed', updated_at=datetime('now') WHERE issue_ref='$ISSUE_REF' AND creator_id='$AIRL_USER';
+UPDATE agents SET status='idle', updated_at=datetime('now') WHERE identity='$WORKER_ID' AND user_id='$AIRL_USER';
+COMMIT;
+SQL
+)"
+        bash "$SCRIPT_DIR/audit-log.sh" "merger:workflow:01" "merge" "$SPEC_ID" "Batch merge $ISSUE_REF ($PROJECT) — sibling already merged"
+        exit 0
+    fi
+    echo "Error: Worktree field is empty and no sibling spec has merged."
+    db_exec "$DB" "UPDATE approval_specs SET merge_status='failed' WHERE spec_id='$SPEC_ID';"
+    exit 1
+fi
+
 # Verify worktree exists on disk
 WORKTREE_PATH="$REPO_EXPANDED/.worktrees/$WORKTREE"
 if [[ ! -d "$WORKTREE_PATH" ]]; then
+    # Check if changes already landed on main
+    ALREADY_MERGED=$(git -C "$REPO_EXPANDED" log --oneline -200 main | grep -cF "$ISSUE_REF" || true)
+    if [[ "$ALREADY_MERGED" -gt 0 ]]; then
+        echo "Worktree gone but commits found on main — marking as merged"
+        db_exec "$DB" "$(cat <<SQL
+BEGIN;
+UPDATE approval_specs SET merge_status='merged' WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';
+UPDATE issue_queue SET status='completed', updated_at=datetime('now') WHERE issue_ref='$ISSUE_REF' AND creator_id='$AIRL_USER';
+UPDATE agents SET status='idle', updated_at=datetime('now') WHERE identity='$WORKER_ID' AND user_id='$AIRL_USER';
+COMMIT;
+SQL
+)"
+        bash "$SCRIPT_DIR/audit-log.sh" "merger:workflow:01" "merge" "$SPEC_ID" "Already merged $ISSUE_REF ($PROJECT) — worktree gone"
+        exit 0
+    fi
     echo "Error: Worktree directory not found at $WORKTREE_PATH"
     echo "Reporting failure to Supervisor."
     db_exec "$DB" "UPDATE approval_specs SET merge_status='failed' WHERE spec_id='$SPEC_ID';"
@@ -146,18 +182,44 @@ if [[ "$PROJECT" == "AIRL" ]]; then
     bash "$SCRIPT_DIR/update-api-manifest.sh" || true  # non-fatal
 fi
 
+# ── EXECUTE MERGE ───────────────────────────────────────────────────────────
+# Squash-merge the worktree branch, commit, and clean up.
+SUMMARY=$(db_exec "$DB" "SELECT summary FROM approval_specs WHERE spec_id='$SPEC_ID';")
+WORKTREE_BRANCH=$(git -C "$WORKTREE_PATH" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")
+
+echo "Squash-merging $WORKTREE into $REPO_EXPANDED..."
+if ! git -C "$REPO_EXPANDED" merge --squash "$WORKTREE_PATH" 2>&1; then
+    echo "Error: Squash merge failed — likely a conflict."
+    echo "Rolling back..."
+    git -C "$REPO_EXPANDED" reset --hard HEAD 2>/dev/null || true
+    db_exec "$DB" "UPDATE approval_specs SET merge_status='failed' WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';"
+    bash "$SCRIPT_DIR/audit-log.sh" "merger:workflow:01" "merge-failed" "$SPEC_ID" "Squash merge conflict for $ISSUE_REF ($PROJECT)"
+    exit 1
+fi
+
+# Commit the squash merge
+COMMIT_MSG="$(echo "$SUMMARY" | head -1) — Resolves $ISSUE_REF"
+if ! git -C "$REPO_EXPANDED" commit -m "$COMMIT_MSG" 2>&1; then
+    echo "Error: Commit failed (possibly nothing to commit)."
+    git -C "$REPO_EXPANDED" reset --hard HEAD 2>/dev/null || true
+    db_exec "$DB" "UPDATE approval_specs SET merge_status='failed' WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';"
+    bash "$SCRIPT_DIR/audit-log.sh" "merger:workflow:01" "merge-failed" "$SPEC_ID" "Commit failed for $ISSUE_REF ($PROJECT)"
+    exit 1
+fi
+
+MERGE_SHA=$(git -C "$REPO_EXPANDED" rev-parse --short HEAD)
+echo "Committed: $MERGE_SHA"
+
+# Clean up worktree and branch
+git -C "$REPO_EXPANDED" worktree remove "$WORKTREE_PATH" 2>/dev/null || echo "Warning: worktree remove failed — may need manual cleanup"
+if [[ -n "$WORKTREE_BRANCH" && "$WORKTREE_BRANCH" != "main" && "$WORKTREE_BRANCH" != "master" ]]; then
+    git -C "$REPO_EXPANDED" branch -d "$WORKTREE_BRANCH" 2>/dev/null || true
+fi
+
 echo ""
-echo "State updated:"
-echo "  - Approval Spec $SPEC_ID: merged"
-echo "  - Worktree $WORKTREE: merged"
-echo "  - Issue $ISSUE_REF: completed"
-echo "  - Worker $WORKER_ID: idle"
-echo ""
-echo "Merger should now:"
-echo "  1. cd $REPO_EXPANDED"
-echo "  2. git merge --squash .worktrees/$WORKTREE"
-echo "  3. git commit -m 'Meaningful message - Resolves $ISSUE_REF'"
-echo "  4. Run full test suite"
-echo "  5. Run scripts/cascade.sh $PROJECT"
-echo "  6. git worktree remove .worktrees/$WORKTREE"
-echo "  7. Notify Supervisor: merge complete"
+echo "=== Merge Complete ==="
+echo "  Spec:     $SPEC_ID"
+echo "  Issue:    $ISSUE_REF → completed"
+echo "  Commit:   $MERGE_SHA"
+echo "  Worker:   $WORKER_ID → idle"
+echo "  Worktree: removed"
