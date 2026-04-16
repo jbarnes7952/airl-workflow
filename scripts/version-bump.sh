@@ -25,6 +25,19 @@ PROJECT="$1"
 BUMP_TYPE="$2"
 SPEC_ID="$3"
 ISSUE_REF="$4"
+FORCE="${5:-}"
+
+# Guard: require merge_status='merged' before allowing version bump
+MERGE_STATUS=$(db_exec "$DB" "SELECT merge_status FROM approval_specs WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';" 2>/dev/null || echo "")
+if [[ -n "$MERGE_STATUS" && "$MERGE_STATUS" != "merged" ]]; then
+    if [[ "$FORCE" == "--force" ]]; then
+        echo "WARNING: Forcing version bump — spec '$SPEC_ID' has merge_status='$MERGE_STATUS'"
+    else
+        echo "Error: Cannot bump version — approval spec '$SPEC_ID' has merge_status='$MERGE_STATUS'. Run merge.sh first."
+        echo "Use --force as 5th argument to override."
+        exit 1
+    fi
+fi
 
 # Validate bump type
 case "$BUMP_TYPE" in

@@ -145,45 +145,9 @@ echo "Worker:   $WORKER_ID"
 echo "Worktree: $WORKTREE_PATH"
 echo ""
 
-# Update state: merge successful (atomic transaction)
-db_exec "$DB" "$(cat <<SQL
-BEGIN;
-UPDATE approval_specs SET merge_status='merged' WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';
-UPDATE worktrees SET status='merged', updated_at=datetime('now') WHERE name='$WORKTREE' AND user_id='$AIRL_USER';
-UPDATE issue_queue SET status='completed', updated_at=datetime('now') WHERE issue_ref='$ISSUE_REF' AND creator_id='$AIRL_USER';
-UPDATE agents SET status='idle', updated_at=datetime('now') WHERE identity='$WORKER_ID' AND user_id='$AIRL_USER';
-COMMIT;
-SQL
-)"
-
-# Read bump_type from the approval spec artifact
-ARTIFACT_PATH=$(db_exec "$DB" "SELECT artifact_path FROM approval_specs WHERE spec_id='$SPEC_ID';")
-BUMP_TYPE=""
-if [[ -n "$ARTIFACT_PATH" && -f "$ARTIFACT_PATH" ]]; then
-    BUMP_TYPE=$(grep '| bump_type' "$ARTIFACT_PATH" | awk -F'|' '{print $3}' | xargs)
-fi
-
-bash "$SCRIPT_DIR/audit-log.sh" "merger:workflow:01" "merge" "$SPEC_ID" "Merged $ISSUE_REF ($PROJECT) from $WORKTREE"
-
-# Slack notification
-if [[ -n "${SLACK_NOTIFY_ENABLED:-}" ]]; then
-    source "$SCRIPT_DIR/lib/slack-notify.sh" 2>/dev/null || true
-    slack_notify "merge" \
-        "{\"spec_id\":\"$SPEC_ID\",\"project\":\"$PROJECT\",\"issue_ref\":\"$ISSUE_REF\",\"worker_id\":\"$WORKER_ID\"}"
-fi
-
-# Bump project version
-if [[ -n "$BUMP_TYPE" ]]; then
-    bash "$SCRIPT_DIR/version-bump.sh" "$PROJECT" "$BUMP_TYPE" "$SPEC_ID" "$ISSUE_REF"
-fi
-
-# Regenerate api-manifest.json if this was an AIRL merge
-if [[ "$PROJECT" == "AIRL" ]]; then
-    bash "$SCRIPT_DIR/update-api-manifest.sh" || true  # non-fatal
-fi
-
 # ── EXECUTE MERGE ───────────────────────────────────────────────────────────
-# Squash-merge the worktree branch, commit, and clean up.
+# Squash-merge the worktree branch, commit, test, and clean up.
+# DB state is updated AFTER a successful merge — not before.
 SUMMARY=$(db_exec "$DB" "SELECT summary FROM approval_specs WHERE spec_id='$SPEC_ID';")
 WORKTREE_BRANCH=$(git -C "$WORKTREE_PATH" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")
 
@@ -210,11 +174,84 @@ fi
 MERGE_SHA=$(git -C "$REPO_EXPANDED" rev-parse --short HEAD)
 echo "Committed: $MERGE_SHA"
 
+# Run project-specific test suite
+echo "Running test suite for $PROJECT..."
+TEST_PASSED=true
+case "$PROJECT" in
+    AIRL)
+        if ! (cd "$REPO_EXPANDED" && cargo test 2>&1); then
+            TEST_PASSED=false
+        fi
+        ;;
+    AIRLOS)
+        if ! make -C "$REPO_EXPANDED" test 2>&1; then
+            TEST_PASSED=false
+        fi
+        ;;
+    *)
+        # g3-compiled projects: run g3 test if a test file exists
+        if [[ -f "$REPO_EXPANDED/test.airl" ]]; then
+            if ! "$HOME/repos/AIRL/g3" -- "$REPO_EXPANDED/test.airl" 2>&1; then
+                TEST_PASSED=false
+            fi
+        fi
+        ;;
+esac
+
+if [[ "$TEST_PASSED" != "true" ]]; then
+    echo "Error: Test suite failed after merge. Rolling back..."
+    git -C "$REPO_EXPANDED" reset --hard HEAD~1
+    db_exec "$DB" "UPDATE approval_specs SET merge_status='failed' WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';"
+    bash "$SCRIPT_DIR/audit-log.sh" "merger:workflow:01" "merge-failed" "$SPEC_ID" "Tests failed after merge for $ISSUE_REF ($PROJECT)"
+    exit 1
+fi
+echo "Tests passed."
+
+# ── UPDATE DB STATE (after successful merge + tests) ────────────────────────
+db_exec "$DB" "$(cat <<SQL
+BEGIN;
+UPDATE approval_specs SET merge_status='merged' WHERE spec_id='$SPEC_ID' AND user_id='$AIRL_USER';
+UPDATE worktrees SET status='merged', updated_at=datetime('now') WHERE name='$WORKTREE' AND user_id='$AIRL_USER';
+UPDATE issue_queue SET status='completed', updated_at=datetime('now') WHERE issue_ref='$ISSUE_REF' AND creator_id='$AIRL_USER';
+UPDATE agents SET status='idle', updated_at=datetime('now') WHERE identity='$WORKER_ID' AND user_id='$AIRL_USER';
+COMMIT;
+SQL
+)"
+
+# Read bump_type from the approval spec artifact
+ARTIFACT_PATH=$(db_exec "$DB" "SELECT artifact_path FROM approval_specs WHERE spec_id='$SPEC_ID';")
+BUMP_TYPE=""
+if [[ -n "$ARTIFACT_PATH" && -f "$ARTIFACT_PATH" ]]; then
+    BUMP_TYPE=$(grep '| bump_type' "$ARTIFACT_PATH" | awk -F'|' '{print $3}' | xargs)
+fi
+
+bash "$SCRIPT_DIR/audit-log.sh" "merger:workflow:01" "merge" "$SPEC_ID" "Merged $ISSUE_REF ($PROJECT) from $WORKTREE [$MERGE_SHA]"
+
+# Slack notification
+if [[ -n "${SLACK_NOTIFY_ENABLED:-}" ]]; then
+    source "$SCRIPT_DIR/lib/slack-notify.sh" 2>/dev/null || true
+    slack_notify "merge" \
+        "{\"spec_id\":\"$SPEC_ID\",\"project\":\"$PROJECT\",\"issue_ref\":\"$ISSUE_REF\",\"worker_id\":\"$WORKER_ID\",\"sha\":\"$MERGE_SHA\"}"
+fi
+
+# Bump project version
+if [[ -n "$BUMP_TYPE" ]]; then
+    bash "$SCRIPT_DIR/version-bump.sh" "$PROJECT" "$BUMP_TYPE" "$SPEC_ID" "$ISSUE_REF"
+fi
+
+# Regenerate api-manifest.json if this was an AIRL merge
+if [[ "$PROJECT" == "AIRL" ]]; then
+    bash "$SCRIPT_DIR/update-api-manifest.sh" || true  # non-fatal
+fi
+
 # Clean up worktree and branch
 git -C "$REPO_EXPANDED" worktree remove "$WORKTREE_PATH" 2>/dev/null || echo "Warning: worktree remove failed — may need manual cleanup"
 if [[ -n "$WORKTREE_BRANCH" && "$WORKTREE_BRANCH" != "main" && "$WORKTREE_BRANCH" != "master" ]]; then
     git -C "$REPO_EXPANDED" branch -d "$WORKTREE_BRANCH" 2>/dev/null || true
 fi
+
+# Run cascade rebuild for downstream dependents
+bash "$SCRIPT_DIR/cascade.sh" "$PROJECT" 2>&1 || echo "Warning: cascade rebuild had failures — check downstream projects"
 
 echo ""
 echo "=== Merge Complete ==="
