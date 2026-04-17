@@ -29,6 +29,7 @@ from atc.auth import (
     extract_bearer,
     load_tokens,
     verify_token,
+    verify_token_async,
 )
 from atc.context import caller_var
 from atc.db import create_pool
@@ -61,10 +62,18 @@ class BearerAuthMiddleware(BaseHTTPMiddleware):
     so downstream tool handlers can authorize based on the caller's role.
     """
 
-    def __init__(self, app, *, tokens: dict[str, TokenRecord], bypass_paths: set[str]):
+    def __init__(
+        self,
+        app,
+        *,
+        tokens: dict[str, TokenRecord],
+        bypass_paths: set[str],
+        state: AppState,
+    ):
         super().__init__(app)
         self._tokens = tokens
         self._bypass = bypass_paths
+        self._state = state
 
     async def dispatch(self, request: Request, call_next):
         if request.url.path in self._bypass:
@@ -72,7 +81,7 @@ class BearerAuthMiddleware(BaseHTTPMiddleware):
 
         try:
             bearer = extract_bearer(request.headers.get("authorization"))
-            caller = verify_token(bearer, self._tokens)
+            caller = await verify_token_async(bearer, self._tokens, self._state.pool)
         except InvalidTokenError as exc:
             remote = request.client.host if request.client else "?"
             log.info("auth rejected from %s %s: %s", remote, request.url.path, exc)
@@ -217,6 +226,7 @@ def build_app() -> Starlette:
                 BearerAuthMiddleware,
                 tokens=state.tokens,
                 bypass_paths={"/health"},
+                state=state,
             ),
         ],
         lifespan=lifespan,
