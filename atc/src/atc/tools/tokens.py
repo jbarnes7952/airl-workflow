@@ -4,7 +4,7 @@ Tools:
   mint_child_token(parent_identity, target_identity, target_role, ttl_seconds=14400)
 
 A Director may mint for {supervisor, researcher}; a Supervisor may mint for
-{worker, critic, test_enforcer}. All other roles are rejected. Tokens are
+{worker, critic, test-enforcer}. All other roles are rejected. Tokens are
 cryptographically random 256-bit values (64 hex chars) inserted into the
 `ephemeral_tokens` table with an expiry computed in Postgres (UTC).
 
@@ -36,7 +36,7 @@ log = logging.getLogger("atc.tools.tokens")
 # Who may mint for whom.
 _ALLOWED_MINT: dict[str, frozenset[str]] = {
     "director": frozenset({"supervisor", "researcher"}),
-    "supervisor": frozenset({"worker", "critic", "test_enforcer"}),
+    "supervisor": frozenset({"worker", "critic", "test-enforcer"}),
 }
 
 _MIN_TTL_SEC = 60
@@ -133,7 +133,7 @@ def register_tools(mcp: FastMCP, state: Any) -> None:
         """Mint a short-lived bearer token for a child agent.
 
         Director may mint for: supervisor, researcher.
-        Supervisor may mint for: worker, critic, test_enforcer.
+        Supervisor may mint for: worker, critic, test-enforcer.
         Others may not mint.
 
         The `parent_identity` arg is sanity-checked against caller.identity —

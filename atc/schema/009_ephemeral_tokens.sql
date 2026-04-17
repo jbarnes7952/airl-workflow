@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS ephemeral_tokens (
     token            TEXT PRIMARY KEY,
     identity         TEXT NOT NULL,
     role             TEXT NOT NULL CHECK (role IN (
-                        'supervisor','worker','critic','researcher','test_enforcer')),
+                        'supervisor','worker','critic','researcher','test-enforcer')),
     parent_identity  TEXT NOT NULL,
     expires_at       TEXT NOT NULL,
     revoked_at       TEXT,
