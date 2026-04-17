@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  AIRL Slack bot — launchd template.
+  Do not edit the installed copy in ~/Library/LaunchAgents/ directly; edit this
+  template and re-run scripts/slackbot-install-launchd.sh. The installer
+  substitutes @ROOT_DIR@ and @HOME@.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.airl.slackbot</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>@ROOT_DIR@/logs/slackbot-launchd-wrapper.sh</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>@ROOT_DIR@</string>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <key>KeepAlive</key>
+    <dict>
+        <key>SuccessfulExit</key>
+        <false/>
+        <key>Crashed</key>
+        <true/>
+    </dict>
+
+    <key>ThrottleInterval</key>
+    <integer>10</integer>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>HOME</key>
+        <string>@HOME@</string>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+    </dict>
+
+    <key>StandardOutPath</key>
+    <string>@ROOT_DIR@/logs/slackbot.stdout.log</string>
+
+    <key>StandardErrorPath</key>
+    <string>@ROOT_DIR@/logs/slackbot.stderr.log</string>
+</dict>
+</plist>

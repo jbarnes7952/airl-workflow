@@ -1,0 +1,71 @@
+# docker-compose.yml — ATC on Synology DSM.
+#
+# Expects persistent data at /volume1/docker/atc/ on the NAS:
+#   config/forges.yaml
+#   config/repos.yaml
+#   config/tokens.json     (mode 0600)
+#   env/atc.env            (mode 0600; secrets live here, not in git)
+#   logs/
+#
+# Uses host networking so ATC reaches DSM-native Postgres (127.0.0.1:5433)
+# and Gitea (127.0.0.1:8418) directly, and its own listener binds on
+# 192.168.0.135:8765 for LAN clients.
+#
+# Assumes this compose file is run from a local checkout of airl-workflow
+# on the NAS (e.g. /volume1/docker/airl-workflow/deploy/), so the build
+# context in ../atc resolves to the sibling atc/ directory.
+
+services:
+  atc:
+    build:
+      context: ../atc
+      dockerfile: Dockerfile
+    image: atc:0.1.0
+    container_name: atc
+    restart: unless-stopped
+    network_mode: host
+    user: "10000:10000"
+    env_file:
+      - /volume1/docker/atc/env/atc.env
+    volumes:
+      - /volume1/docker/atc/config/forges.yaml:/etc/atc/forges.yaml:ro
+      - /volume1/docker/atc/config/repos.yaml:/etc/atc/repos.yaml:ro
+      - /volume1/docker/atc/config/tokens.json:/etc/atc/tokens.json:ro
+      - /volume1/docker/atc/logs:/var/log/atc
+    command: ["atc-server"]
+
+  atc-overseer:
+    image: atc:0.1.0
+    container_name: atc-overseer
+    restart: unless-stopped
+    network_mode: host
+    user: "10000:10000"
+    env_file:
+      - /volume1/docker/atc/env/atc.env
+    volumes:
+      - /volume1/docker/atc/config/forges.yaml:/etc/atc/forges.yaml:ro
+      - /volume1/docker/atc/config/repos.yaml:/etc/atc/repos.yaml:ro
+      - /volume1/docker/atc/config/tokens.json:/etc/atc/tokens.json:ro
+      - /volume1/docker/atc/logs:/var/log/atc
+    command: ["atc-overseer"]
+    depends_on:
+      - atc
+
+  atc-dashboard:
+    image: atc:0.1.0
+    container_name: atc-dashboard
+    restart: unless-stopped
+    network_mode: host
+    user: "10000:10000"
+    env_file:
+      - /volume1/docker/atc/env/atc.env
+    environment:
+      # Override ATC server port so the dashboard listens on 7654 (matches v1).
+      ATC_DASHBOARD_PORT: "7654"
+      ATC_DASHBOARD_HOST: "0.0.0.0"
+      ATC_DASHBOARD_STATIC: "/app/web"
+    volumes:
+      - /volume1/docker/atc/logs:/var/log/atc
+    command: ["atc-dashboard"]
+    depends_on:
+      - atc

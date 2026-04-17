@@ -1,0 +1,252 @@
+"""ATC MCP server — FastMCP over SSE with bearer-token auth.
+
+Phase 1: a single `health_check` tool that hits Postgres and returns
+server status. Every authenticated session can call it. More tools
+(agent lifecycle, queue, approvals, etc.) are added in later phases.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+from contextlib import asynccontextmanager
+from typing import Any, AsyncIterator
+
+import asyncpg
+import uvicorn
+from mcp.server.fastmcp import FastMCP
+from starlette.applications import Starlette
+from starlette.middleware import Middleware
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
+from starlette.routing import Mount, Route
+
+from atc.auth import (
+    InvalidTokenError,
+    TokenRecord,
+    extract_bearer,
+    load_tokens,
+    verify_token,
+)
+from atc.context import caller_var
+from atc.db import create_pool
+from atc.tools import agents as tools_agents
+from atc.tools import approvals as tools_approvals
+from atc.tools import aux as tools_aux
+from atc.tools import forge as tools_forge
+from atc.tools import overseer as tools_overseer
+from atc.tools import queue as tools_queue
+from atc.tools import signals as tools_signals
+
+log = logging.getLogger("atc")
+
+
+class AppState:
+    """Singleton holder for process-wide resources."""
+
+    pool: asyncpg.Pool | None = None
+    tokens: dict[str, TokenRecord] = {}
+
+
+state = AppState()
+
+
+class BearerAuthMiddleware(BaseHTTPMiddleware):
+    """Verify an `Authorization: Bearer <token>` header on every request.
+
+    Paths in `bypass_paths` skip auth (e.g. `/health` for Docker probes).
+    On success, the resolved TokenRecord is attached to `request.state.caller`
+    so downstream tool handlers can authorize based on the caller's role.
+    """
+
+    def __init__(self, app, *, tokens: dict[str, TokenRecord], bypass_paths: set[str]):
+        super().__init__(app)
+        self._tokens = tokens
+        self._bypass = bypass_paths
+
+    async def dispatch(self, request: Request, call_next):
+        if request.url.path in self._bypass:
+            return await call_next(request)
+
+        try:
+            bearer = extract_bearer(request.headers.get("authorization"))
+            caller = verify_token(bearer, self._tokens)
+        except InvalidTokenError as exc:
+            remote = request.client.host if request.client else "?"
+            log.info("auth rejected from %s %s: %s", remote, request.url.path, exc)
+            return JSONResponse({"error": str(exc)}, status_code=401)
+
+        request.state.caller = caller
+        # Also publish to the contextvar so MCP tool handlers can read the
+        # caller identity/role without threading the HTTP request through.
+        token = caller_var.set(caller)
+        try:
+            return await call_next(request)
+        finally:
+            caller_var.reset(token)
+
+
+# ─────────────────────────── MCP tools ───────────────────────────
+#
+# FastMCP auto-enables DNS-rebinding protection (Host-header whitelist
+# limited to localhost) when its `host` parameter is 127.0.0.1 / localhost
+# / ::1. Passing "0.0.0.0" bypasses that auto-enable; security on the
+# wire is handled by our BearerAuthMiddleware instead. DNS rebinding is
+# a browser-specific attack vector that doesn't apply to Claude Code's
+# MCP client.
+
+mcp = FastMCP("atc", host="0.0.0.0")
+
+
+@mcp.tool()
+async def health_check() -> dict[str, Any]:
+    """Report ATC daemon + Postgres status.
+
+    Returns the Postgres server version string, the number of bearer
+    tokens currently loaded, and a static 'db: ok' marker.
+    """
+    if state.pool is None:
+        return {"db": "unavailable", "pg_version": None, "tokens_loaded": len(state.tokens)}
+    async with state.pool.acquire() as conn:
+        version = await conn.fetchval("SELECT version();")
+    return {
+        "db": "ok",
+        "pg_version": version,
+        "tokens_loaded": len(state.tokens),
+    }
+
+
+# Phase 2 tools: agent lifecycle + tree observability.
+tools_agents.register_tools(mcp, state)
+
+# Phase 3 tools: Overseer coordination + escalation inbox + broadcasts.
+tools_overseer.register_tools(mcp, state)
+
+# Phase 4 tools: issue queue, dispatch routing, worktree lifecycle, sequences, repo config.
+tools_queue.register_tools(mcp, state)
+
+# Phase 5 tools: signal_event / wait_for_event / ack_event / query_events.
+tools_signals.register_tools(mcp, state)
+
+# Phase 6 tools: approval chain — submit, critic_review, approve, request_fix,
+# escalate, merge_approved, record_merge_failure, revert, cascade, unblock.
+tools_approvals.register_tools(mcp, state)
+
+# Phase 7 tools: forge-abstracted issue/comment/MR operations (Gitea, GitHub).
+tools_forge.register_tools(mcp, state)
+
+# Phase 9 tools: audit, version bumps, Slack, fixpoint, test enforcement, CI failures.
+tools_aux.register_tools(mcp, state)
+
+
+# ─────────────────── Liveness endpoint (no auth) ───────────────────
+
+
+async def http_health(_: Request) -> Response:
+    """Plain HTTP `/health` for Docker healthchecks — bypasses bearer auth."""
+    if state.pool is None:
+        return JSONResponse({"status": "starting"}, status_code=503)
+    try:
+        async with state.pool.acquire() as conn:
+            await conn.fetchval("SELECT 1;")
+        return JSONResponse({"status": "ok"})
+    except Exception as exc:
+        return JSONResponse({"status": "error", "detail": str(exc)}, status_code=503)
+
+
+# ───────────────────────── App builder ─────────────────────────
+
+
+@asynccontextmanager
+async def lifespan(app: Starlette) -> AsyncIterator[None]:
+    tokens_path = os.environ.get("ATC_TOKENS_FILE", "/etc/atc/tokens.json")
+    state.tokens = load_tokens(tokens_path)
+    log.info("Loaded %d bearer tokens from %s", len(state.tokens), tokens_path)
+
+    state.pool = await create_pool()
+    log.info(
+        "Postgres pool opened (host=%s port=%s db=%s)",
+        os.environ.get("PGHOST", "127.0.0.1"),
+        os.environ.get("PGPORT", "5433"),
+        os.environ.get("PGDATABASE", "atc"),
+    )
+
+    # Phase 2 background task: heartbeat-timeout marker.
+    hb_task = asyncio.create_task(
+        tools_agents.heartbeat_monitor(
+            state,
+            interval_sec=int(os.environ.get("ATC_HEARTBEAT_INTERVAL", "30")),
+            timeout_sec=int(os.environ.get("ATC_HEARTBEAT_TIMEOUT", "90")),
+        ),
+        name="atc.heartbeat_monitor",
+    )
+
+    try:
+        yield
+    finally:
+        hb_task.cancel()
+        try:
+            await hb_task
+        except (asyncio.CancelledError, Exception):  # noqa: BLE001
+            pass
+        if state.pool is not None:
+            await state.pool.close()
+            log.info("Postgres pool closed")
+
+
+def build_app() -> Starlette:
+    """Construct the Starlette ASGI app ATC listens on."""
+    # Preload tokens so the auth middleware has them at the time of routing.
+    # They get re-loaded in lifespan too — the extra work is trivial and
+    # keeps the middleware from having to reach into `state` at request time.
+    tokens_path = os.environ.get("ATC_TOKENS_FILE", "/etc/atc/tokens.json")
+    state.tokens = load_tokens(tokens_path)
+
+    # FastMCP exposes its SSE transport as a Starlette sub-app.
+    mcp_app = mcp.sse_app()
+
+    app = Starlette(
+        routes=[
+            Route("/health", http_health, methods=["GET"]),
+            Mount("/", app=mcp_app),
+        ],
+        middleware=[
+            Middleware(
+                BearerAuthMiddleware,
+                tokens=state.tokens,
+                bypass_paths={"/health"},
+            ),
+        ],
+        lifespan=lifespan,
+    )
+    return app
+
+
+# ───────────────────────── Entrypoint ─────────────────────────
+
+
+def main() -> None:
+    logging.basicConfig(
+        level=os.environ.get("ATC_LOG_LEVEL", "INFO"),
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
+    log.info("ATC starting")
+
+    host = os.environ.get("ATC_HOST", "0.0.0.0")
+    port = int(os.environ.get("ATC_PORT", "8765"))
+
+    app = build_app()
+
+    uvicorn.run(
+        app,
+        host=host,
+        port=port,
+        log_level=os.environ.get("ATC_LOG_LEVEL", "info").lower(),
+        access_log=True,
+    )
+
+
+if __name__ == "__main__":
+    main()

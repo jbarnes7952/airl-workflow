@@ -1,0 +1,20 @@
+# Forge registry for ATC. See the plan §"Forge abstraction + Gitea" for intent.
+#
+# Each forge declares its API reach point and which env var holds the PAT.
+# Repos map to forges in repos.yaml.
+
+forges:
+  gitea-local:
+    type: gitea
+    # Reached from the ATC container via host networking on the NAS.
+    # From a Director host (off-NAS), use http://192.168.0.135:8418/ for the API.
+    base_url: http://127.0.0.1:8418
+    api_path: /api/v1
+    token_env: GITEA_TOKEN
+    webhook_secret_env: GITEA_WEBHOOK_SECRET
+
+  github-minimumbuilds:
+    type: github
+    account: minimumbuilds
+    token_env: GH_TOKEN
+    # Retained as a fallback / future-use forge; not active post-migration.

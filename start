@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# start — Launch the AIRL Director with background poll loop.
+#
+# Usage: ./start
+#
+# Starts director-poll.sh in the background (ci-watch + auto-pickup),
+# then launches the Director as a foreground Claude Code session.
+# Stopping the Director (Ctrl-C / exit) also stops the poll loop.
+
+set -euo pipefail
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+
+# Enable Slack notifications if the bot is reachable
+export SLACK_NOTIFY_ENABLED=1
+
+# Start poll loop in background, record PID
+bash "$SCRIPT_DIR/scripts/director-poll.sh" > /tmp/airl-poll.log 2>&1 &
+POLL_PID=$!
+echo "[start] Poll loop running (PID $POLL_PID) — log: /tmp/airl-poll.log"
+
+# Kill poll loop when this script exits (Director session ends)
+trap "kill $POLL_PID 2>/dev/null; echo '[start] Poll loop stopped'" EXIT
+
+# Launch Director (foreground — blocks until Claude session ends)
+exec bash "$SCRIPT_DIR/airl-director.sh" "$@"

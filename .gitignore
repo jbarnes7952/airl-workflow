@@ -18,3 +18,35 @@ artifacts/specs/
 # Claude Code internal state
 .claude/worktrees/
 .z3-trace
+
+# Slack bot runtime state (logs, pid, watchdog counters)
+logs/
+
+# macOS Apple Double metadata (NFS client leaks these everywhere)
+._*
+**/._*
+
+# Build artifacts
+a.out
+*.o
+*.so
+
+# Compiler caches
+.g3-z3-cache
+
+# Python venv and bytecode
+venv/
+__pycache__/
+*.pyc
+
+# Git worktrees for workers
+.worktrees/
+
+# SQLite lock + shared memory (beyond the db/workflow.db-* already listed)
+db/dispatch.lock
+db/dispatch.lock.lck
+db/workflow.db-shm
+db/workflow.db.malformed.bak
+
+# Runtime artifact dirs (gitignored; templates in templates/ are tracked)
+artifacts/

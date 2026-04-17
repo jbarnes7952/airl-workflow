@@ -37,8 +37,9 @@ if [[ -z "$AGENT_NAME" ]]; then
     exit 0
 fi
 
-# Only register supervisor-* and worker-* agents
-if [[ "$AGENT_NAME" != supervisor-* && "$AGENT_NAME" != worker-* ]]; then
+# Only register supervisor-*, worker-*, researcher-*, and te-* agents
+if [[ "$AGENT_NAME" != supervisor-* && "$AGENT_NAME" != worker-* && \
+      "$AGENT_NAME" != researcher-* && "$AGENT_NAME" != te-* ]]; then
     exit 0
 fi
 
@@ -103,6 +104,31 @@ print(d.get('tool_input', {}).get('team_name', ''))
             bash "$SCRIPT_DIR/relocate-supervisor-pane.sh" "$TEAM_NAME" "$AGENT_NAME" >/dev/null 2>&1 || true
         fi
     fi
+
+elif [[ "$AGENT_NAME" == researcher-* ]]; then
+    REGISTER="$SCRIPT_DIR/../register-researcher.sh"
+    if [[ ! -f "$REGISTER" ]]; then
+        echo "[post-agent-spawn] WARNING: register-researcher.sh not found" >&2
+        exit 0
+    fi
+    PARENT="${DIRECTOR_ID:-}"
+    bash "$REGISTER" "$AGENT_NAME" "$PARENT" 2>/dev/null && \
+        echo "[post-agent-spawn] Registered researcher: $AGENT_NAME (parent=${PARENT:-none})" || \
+        echo "[post-agent-spawn] WARNING: failed to register researcher $AGENT_NAME" >&2
+
+elif [[ "$AGENT_NAME" == te-* ]]; then
+    REGISTER="$SCRIPT_DIR/../register-test-enforcer.sh"
+    if [[ ! -f "$REGISTER" ]]; then
+        echo "[post-agent-spawn] WARNING: register-test-enforcer.sh not found" >&2
+        exit 0
+    fi
+    # Infer project from te-{project}-{issue-ref} naming (second dash-segment)
+    TE_PROJECT="$(echo "$AGENT_NAME" | cut -d- -f2)"
+    PARENT="${SESSION_SUPERVISOR_ID:-${DIRECTOR_ID:-}}"
+    bash "$REGISTER" "$AGENT_NAME" "$PARENT" "$TE_PROJECT" 2>/dev/null && \
+        echo "[post-agent-spawn] Registered test-enforcer: $AGENT_NAME (project=${TE_PROJECT:-none}, parent=${PARENT:-none})" || \
+        echo "[post-agent-spawn] WARNING: failed to register test-enforcer $AGENT_NAME" >&2
+
 else
     # worker-* : parent is the spawning supervisor's dashboard name.
     # SESSION_SUPERVISOR_ID must be exported by supervisors at session start

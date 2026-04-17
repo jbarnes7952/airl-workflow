@@ -117,6 +117,11 @@ fi
 # Audit
 bash "$SCRIPT_DIR/audit-log.sh" "user" "intake" "$SPEC_ID" "Spec ingested from $SPEC_SOURCE${PROJECT:+ (project: $PROJECT)}" 2>/dev/null || true
 
+if [[ ${#ISSUES[@]} -gt 0 ]]; then
+    _ISSUES_NL=$(printf '%s\n' "${ISSUES[@]}")
+    bash "$SCRIPT_DIR/hooks/post-intake.sh" "$SPEC_ID" "${PROJECT:-unknown}" "$_ISSUES_NL" 2>/dev/null || true
+fi
+
 echo "=== Spec Intake: $SPEC_ID ==="
 echo "Source:   $SPEC_SOURCE"
 echo "Project:  ${PROJECT:-to be determined}"

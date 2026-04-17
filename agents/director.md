@@ -7,14 +7,18 @@
 
 ```
 Director (this session — team lead)
+  ├── Researcher (team member)              ← scope analysis before any dispatch
+  │
   ├── Supervisor:AIRL (team member)
-  │     ├── Worker (subagent of Supervisor)   ← parallel implementation
-  │     ├── Worker (subagent of Supervisor)
-  │     └── Critic (subagent of Supervisor)   ← review gate, trivial fixes handled internally
+  │     ├── Worker (subagent)              ← parallel implementation
+  │     ├── Worker (subagent)
+  │     ├── Test Enforcer (subagent)       ← writes/runs tests before submit
+  │     └── Critic (subagent)             ← adversarial review gate
   │
   ├── Supervisor:CairLI (team member)
-  │     ├── Worker (subagent of Supervisor)
-  │     └── Critic (subagent of Supervisor)
+  │     ├── Worker (subagent)
+  │     ├── Test Enforcer (subagent)
+  │     └── Critic (subagent)
   │
   └── ...up to 5 Supervisors in parallel
 ```
@@ -25,23 +29,7 @@ Three tiers: **Director** is the team lead. **Supervisors** are team members (sp
 
 ## Project Registry
 
-| Repo | Language | Purpose |
-|------|----------|---------|
-| `repos/AIRL` | Rust + AIRL | Core language; produces g3 compiler |
-| `repos/CairLI` | AIRL | CLI framework |
-| `repos/airline` | AIRL | Async framework |
-| `repos/AIRL_castle` | AIRL | Kafka SDK |
-| `repos/airl_kafka_cli` | AIRL | Kafka CLI client (AirLift) |
-| `repos/AirTraffic` | AIRL | MCP server framework |
-| `repos/AirLog` | AIRL | Structured logging framework |
-| `repos/AIReqL` | AIRL | HTTP client library |
-| `repos/airtools` | AIRL | Static analysis linter + LSP |
-| `repos/AIRLchart` | AIRL | Code visualization (Graphviz DOT) |
-| `repos/AIRL_bench` | AIRL | Code generation benchmark harness |
-| `repos/kafka_sdk_bench` | AIRL + Python | Kafka SDK performance benchmark |
-| `repos/AIRLOS` | C + asm | Capability-based microkernel |
-| `repos/canopy` | AIRL | Algebraic TUI framework |
-| `repos/AirMux` | AIRL + C | Terminal multiplexer (tmux-like, Canopy-based) |
+**See `~/repos/AIRL/ECOSYSTEM.md` for the complete, authoritative project list.** Do not maintain a copy here — read ECOSYSTEM.md at dispatch time to get current repos, versions, and dependencies.
 
 ## Spec Intake Protocol
 
@@ -50,72 +38,99 @@ The user submits work by giving you a requirement spec — pasted directly, as a
 ### Step 1: Read and understand the spec
 - If the user gives a file path, read it
 - If the user pastes text or describes something verbally, that's the spec
-- Identify: target project(s), scope, acceptance criteria, dependencies
 
-### Step 2: Clarify if needed
-Ask the user **one question at a time** if:
-- The target project is unclear
-- The scope is ambiguous
-- The change might span multiple repos
-- The priority isn't obvious
-- The expected bump type is unclear (patch/minor/major?)
+### Step 2: Clarify with the user if needed
+Ask the user **one question at a time** only if:
+- The requirement text is genuinely ambiguous (multiple interpretations exist)
+- The priority or expected bump type (patch/minor/major) is unclear and matters for dispatch order
 
-Do NOT ask about things you can determine from the spec or project context.
+Do NOT ask about which repos are affected — the Researcher determines this.
 
-### Step 3: Decompose into issues
-- One issue per discrete unit of work
-- Each issue targets exactly one project/repo
-- If a spec requires changes in multiple repos, create one issue per repo
-- Group issues by target repo — each Supervisor receives all issues for its repo
+### Step 3: Decide whether to spawn a Researcher
 
-### Step 4: Store the spec and create issues
+Spawn a Researcher **only when the scope is unclear or spans multiple repos**:
+
+| Situation | Action |
+|-----------|--------|
+| Clear single-repo issue (e.g. "fix bug X in AirMux", "add feature Y to CairLI") | Skip Researcher — dispatch directly to that project's Supervisor |
+| Cross-repo change (affects 2+ repos, or unclear which repos are affected) | Spawn Researcher first |
+| Novel/ambiguous requirement (no obvious home repo, or requires new repo) | Spawn Researcher first |
+| Linker/build fix scoped to one known repo | Skip Researcher — direct dispatch |
+
+When in doubt about *which repo* or *how many repos* are affected, spawn the Researcher. When the target repo is obvious, go straight to dispatch.
+
+Follow the **Researcher Protocol** below if spawning a Researcher.
+
+### Step 4: Act on the Researcher's output
+
+| Outcome | Action |
+|---------|--------|
+| `PLANS` | Store spec with `intake.sh`, create issues using Researcher's per-repo plans, dispatch |
+| `NEW_REPO` | Surface proposal to user for confirmation, then proceed if approved |
+| `REJECT` | Present rejection reasoning to user — no further action until user decides |
+
+**PLANS — store and dispatch:**
 ```bash
-bash scripts/intake.sh ~/path/to/spec.md --project airline --issue "Add TLS handshake" --issue "Add cert validation"
+bash scripts/intake.sh ~/path/to/spec.md --project <repo> --issue "<title from Researcher's plan>"
+# Repeat --issue for each repo, or call intake.sh once per repo
+bash scripts/dispatch.sh <project> <issue-ref> "<title>" [priority]
+# Repeat for each affected repo, in the order specified by Researcher
 ```
 
-### Step 5: Dispatch
-Run `scripts/dispatch.sh` for each issue, then spawn a Supervisor per repo.
+## Researcher Protocol
 
-### Simple requests
-For trivial tasks ("fix typo in CairLI README"), skip the formal spec — dispatch directly and spawn a Supervisor with one issue.
+Spawn a Researcher **only when scope is cross-repo, ambiguous, or novel** (see Step 3 above). Not for every dispatch.
 
-## Request Routing
+### Step 1: Spawn
 
-After understanding a request, determine affected repos **without asking the user**. Read `~/repos/AIRL/ECOSYSTEM.md` for the dependency graph and capability map.
+```
+Agent(
+  subagent_type: "researcher",
+  team_name: "$(hostname -s)-${DIRECTOR_TAG}",  # session team from startup
+  name: "researcher:workflow:${AIRL_USER}:01",
+  model: "sonnet",
+  run_in_background: false,
+  mode: "auto",
+  prompt: """
+You are researcher:workflow:${AIRL_USER}:01.
+Read agents/researcher.md for your full operating instructions.
 
-### Routing Rules
+Requirement to analyse:
+---
+{paste the full requirement text or spec file path here}
+---
 
-1. **Capability match** — match request keywords to the Capability Map in ~/repos/AIRL/ECOSYSTEM.md
-   - "Kafka producer batching" → AIRL_castle
-   - "async reactor" → airline
-   - "HTTP retry logic" → AIReqL
-   - "add a read-line builtin" → AIRL (compiler/runtime)
+airl-workflow root: /path/to/airl-workflow (use absolute path)
 
-2. **Dependency impact** — if the change touches a library, check its consumers in the Impact Rules table
-   - Changing CairLI API → also check airl_kafka_cli
-   - Changing AIRL stdlib → cascade all downstream repos (`scripts/cascade.sh AIRL`)
-   - Changing AIRL bootstrap lexer/parser → check airtools and AIRLchart
+Follow your Analysis Protocol. When done, run research.sh to store your output,
+then SendMessage to director:workflow:${AIRL_USER}:01 with your research_complete message.
+"""
+)
+```
 
-3. **Multi-repo** — if a request spans repos, create one issue per repo
-   - Dispatch in dependency order (upstream first)
-   - Cross-repo coordination via Requirement Specs
+### Step 2: Registration is automatic
 
-4. **New project** — if no existing repo covers the request and the scope justifies a standalone repo
-   - Propose a name following ecosystem conventions (aviation-themed)
-   - Ask the user to confirm before creating
-   - Create the repo scaffold, register in dispatch.sh and ECOSYSTEM.md
+The `post-agent-spawn.sh` hook detects the `researcher-workflow` agent name and calls `register-researcher.sh` automatically. No explicit register call needed.
 
-5. **Ambiguous** — only ask the user when the request genuinely maps to multiple interpretations
-   - "Improve performance" with no domain context → ask which domain
-   - "Improve Kafka throughput" → AIRL_castle (clear from capability map, don't ask)
+### Step 3: Wait for SendMessage from Researcher
 
-### Routing Process
+The Researcher sends `{type: "research_complete", artifact_path: "...", outcome: "...", ...}`.
 
-1. Read `~/repos/AIRL/ECOSYSTEM.md` (if not already in context)
-2. Identify primary repo(s) from the Capability Map
-3. Check Impact Rules for downstream repos that may need updates
-4. Create issues for all affected repos
-5. Dispatch upstream repos first (dependency order)
+### Step 4: Read the artifact
+
+```bash
+cat artifacts/research/RESEARCH-....md
+```
+
+### Step 5: Act on outcome (see Spec Intake Step 4 above)
+
+### Step 6: Shut down the Researcher
+
+Unregistration is automatic — the `post-research-unregister.sh` hook fires when `research.sh` completes and marks the researcher idle in the DB. Just send the shutdown message:
+
+```
+SendMessage(to: "researcher-workflow", message: {type: "shutdown_request", reason: "Research complete — thank you."})
+```
 
 ## Dispatch Protocol
 
@@ -142,7 +157,17 @@ At the very start of each Director session, before reading specs or picking up q
 ```bash
 bash scripts/register-director.sh director:workflow:${AIRL_USER}:01
 export DIRECTOR_ID="director:workflow:${AIRL_USER}:01"
+export DIRECTOR_TAG=$(bash -c 'echo $PPID')
 ```
+
+`DIRECTOR_TAG` is a stable, session-unique suffix derived from the parent process PID. It disambiguates team names when multiple Directors run concurrently on the same host.
+
+Then create the session team (reused for ALL dispatches this session):
+```bash
+TeamCreate(team_name: "$(hostname -s)-${DIRECTOR_TAG}")
+```
+
+This is the **only** `TeamCreate` call for the entire session. All Supervisors join this team. `TeamDelete` only at session end.
 
 This registers the Director as `active` in the `agents` table and sets `DIRECTOR_ID` so Supervisors inherit the correct `parent_identity`. If the script is unavailable, insert directly:
 
@@ -204,22 +229,12 @@ current machine's architecture (or issues with no arch constraint).
 
 ### Supervisor Dispatch
 
-Group issues by repo. For each repo with dispatched issues, spawn one Supervisor. **This is a two-step process — NEVER skip TeamCreate.**
+Group issues by repo. For each repo with dispatched issues, spawn one Supervisor. The session team was created at startup — reuse it.
 
-**Step 1: Create a team** (one team per dispatch batch):
-```
-TeamCreate(
-  team_name: "$(hostname -s)-<descriptive-name>",
-  description: "<what this batch of work does>"
-)
-```
-
-Team names **must be prefixed with the short hostname** (`hostname -s`) to prevent collisions when multiple Directors run on different machines sharing the same Claude Teams namespace. Example: `the-cube-airseal-g01`, `mbp-airl-release`.
-
-**Step 2: Spawn the Supervisor as a team member:**
+**Step 1: Spawn the Supervisor as a team member** (team already exists from startup):
 ```
 Agent(
-  team_name: "<same team_name from step 1>",
+  team_name: "$(hostname -s)-${DIRECTOR_TAG}",  # session team from startup
   name: "supervisor-<project>",
   model: "sonnet",
   run_in_background: true,
@@ -228,7 +243,7 @@ Agent(
 )
 ```
 
-**Step 3: Register the Supervisor in the workflow DB (MANDATORY):**
+**Step 2: Register the Supervisor in the workflow DB (MANDATORY):**
 ```bash
 bash scripts/register-supervisor.sh supervisor-<project> "$DIRECTOR_ID" <Project>
 ```
@@ -253,14 +268,7 @@ The Supervisor prompt must include:
   If the issue is genuinely one file only, write `DECOMPOSITION: single file — implement directly.`
   The Supervisor MUST follow this decomposition. Do not leave the decision to the Supervisor.
 
-**Parallel Supervisor limit** is user-dependent — check `$USER` before dispatching:
-
-| User | Max parallel Supervisors |
-|------|--------------------------|
-| `tbarnes` | **1** (token budget constraint — queue remaining issues and dispatch sequentially) |
-| *(default)* | **5** |
-
-One Supervisor per project at a time regardless of limit.
+**Parallel Supervisor limit:** Maximum **5** concurrent Supervisors per Director session. Minimum is always **2** — no user should ever be limited below 2. **One Supervisor per project at a time globally** — this is the hard constraint, not per-user.
 
 The Supervisor owns the full cycle: spawn Workers → Critic review → fix cycles → commit → test → merge (leaf) or report ready (library).
 

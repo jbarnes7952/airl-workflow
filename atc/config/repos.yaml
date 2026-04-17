@@ -1,0 +1,26 @@
+# Repo → forge mapping. Replaces the hardcoded GH_ECOSYSTEM_REPOS list in
+# scripts/lib/gh-repos.sh. `path` is org/repo on the resolved forge.
+#
+# Any repo can override the default forge by setting its own `forge: <name>`.
+
+default_forge: gitea-local
+
+repos:
+  AIRL:             { path: MinimumBuilds/AIRL,             priority: 10 }
+  CairLI:           { path: MinimumBuilds/CairLI }
+  airline:          { path: MinimumBuilds/airline }
+  AIRL_castle:      { path: MinimumBuilds/AIRL_castle }
+  airl_kafka_cli:   { path: MinimumBuilds/airl_kafka_cli }
+  AirTraffic:       { path: MinimumBuilds/AirTraffic }
+  AirLog:           { path: MinimumBuilds/AirLog }
+  AIReqL:           { path: MinimumBuilds/AIReqL }
+  airtools:         { path: MinimumBuilds/airtools }
+  AIRLchart:        { path: MinimumBuilds/AIRLchart }
+  AIRL_bench:       { path: MinimumBuilds/AIRL_bench }
+  kafka_sdk_bench:  { path: MinimumBuilds/kafka_sdk_bench }
+  AIRLOS:           { path: MinimumBuilds/AIRLOS }
+  canopy:           { path: MinimumBuilds/canopy }
+  AirMux:           { path: MinimumBuilds/AirMux }
+  AirSQL:           { path: MinimumBuilds/AirSQL }
+  AirPalace:        { path: MinimumBuilds/AirPalace }
+  AirVault:         { path: MinimumBuilds/AirVault }

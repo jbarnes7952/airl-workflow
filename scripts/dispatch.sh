@@ -77,7 +77,7 @@ fi
 # Gate: refuse dispatch if *orphaned* unmerged worktrees exist for this project.
 # Worktrees owned by an active worker are legitimate and do not block dispatch.
 ORPHANED=$(git -C "$REPO_PATH" worktree list 2>/dev/null | tail -n +2 | while IFS= read -r line; do
-    branch=$(echo "$line" | grep -oP '\[.*?\]' | tr -d '[]')
+    branch=$(echo "$line" | sed -n 's/.*\[\([^]]*\)\].*/\1/p')
     [[ -z "$branch" ]] && continue
     # Skip if already merged
     git -C "$REPO_PATH" merge-base --is-ancestor "$branch" main &>/dev/null 2>&1 && continue
@@ -107,6 +107,7 @@ if [[ -n "$ACTIVE" ]]; then
     # Still add to queue but don't assign
     db_exec "$DB" "INSERT OR IGNORE INTO issue_queue (project, issue_ref, creator_id, title, priority, arch_constraint, job_type, blocked_by) VALUES ('$PROJECT', '$ISSUE_REF', '$AIRL_USER', '$TITLE', $PRIORITY, $ARCH_CONSTRAINT_VAL, '$JOB_TYPE', $BLOCKED_BY_VAL);"
     echo "Issue '$ISSUE_REF' queued (not assigned — active Worker exists)."
+    bash "$SCRIPT_DIR/hooks/post-dispatch.sh" "queued" "$ISSUE_REF" "$PROJECT" "$PRIORITY" "$TITLE" "\"blocked_by\":\"$ACTIVE\"" 2>/dev/null || true
     exit 0
 fi
 
@@ -157,13 +158,7 @@ fi
 
 bash "$SCRIPT_DIR/audit-log.sh" "supervisor:workflow:01" "dispatch" "$ISSUE_REF" "Dispatched to $WORKER_ID ($PROJECT, priority $PRIORITY)"
 
-# Slack notification
-if [[ -n "${SLACK_NOTIFY_ENABLED:-}" ]]; then
-    source "$SCRIPT_DIR/lib/slack-notify.sh" 2>/dev/null || true
-    _TITLE_ESC="${TITLE//\"/\\\"}"
-    slack_notify "dispatch" \
-        "{\"issue_ref\":\"$ISSUE_REF\",\"project\":\"$PROJECT\",\"worker_id\":\"$WORKER_ID\",\"priority\":$PRIORITY,\"title\":\"$_TITLE_ESC\"}"
-fi
+bash "$SCRIPT_DIR/hooks/post-dispatch.sh" "assigned" "$ISSUE_REF" "$PROJECT" "$PRIORITY" "$TITLE" "\"worker_id\":\"$WORKER_ID\"" 2>/dev/null || true
 
 echo "=== Dispatch Summary ==="
 echo "Issue:    $ISSUE_REF — $TITLE"

@@ -85,14 +85,33 @@ On success, only read the summary line(s). On failure, read the tail for diagnos
 
 ## Submission Protocol
 
-1. Verify all tests pass in the worktree
+**Workers do not call `submit.sh` directly.** The Supervisor calls it after Test Enforcement signs off. Your job is to signal readiness.
+
+1. Verify all your tests pass in the worktree
 2. Verify all documentation is updated
 3. Determine the semver bump type for this change:
    - `patch` — bug fix, documentation, minor corrections
    - `minor` — new feature, non-breaking enhancement
    - `major` — breaking change to existing interfaces
-4. Run `scripts/submit.sh <worker-id> <issue-ref> <summary> <test-results> <bump-type>`
-5. Wait for Approver response (approval, fix request, or escalation)
+4. Signal the Supervisor via SendMessage:
+   ```
+   SendMessage(
+     to: "supervisor-{project}",
+     message: {
+       type: "implementation-complete",
+       worker_id: "{your-worker-id}",
+       issue_ref: "{issue-ref}",
+       worktree: "{worktree-name}",
+       summary: "{one-paragraph description of the change}",
+       test_results: "{summary of your test runs}",
+       bump_type: "{patch|minor|major}"
+     }
+   )
+   ```
+5. Wait. The Supervisor will spawn a Test Enforcer to review your diff.
+   - If TE passes: Supervisor calls `submit.sh` on your behalf and you are done.
+   - If TE fails: Supervisor re-spawns you with the TE artifact path. Read it, fix the implementation (do NOT delete TE's test files), then go back to step 1.
+6. If re-spawned after Critic feedback: fix the issues in the Critic's fix request, then go back to step 1 and signal the Supervisor again. (No new TE cycle — TE already signed off.)
 
 ## Requirement Spec Protocol
 

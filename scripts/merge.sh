@@ -152,7 +152,7 @@ SUMMARY=$(db_exec "$DB" "SELECT summary FROM approval_specs WHERE spec_id='$SPEC
 WORKTREE_BRANCH=$(git -C "$WORKTREE_PATH" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")
 
 echo "Squash-merging $WORKTREE into $REPO_EXPANDED..."
-if ! git -C "$REPO_EXPANDED" merge --squash "$WORKTREE_PATH" 2>&1; then
+if ! git -C "$REPO_EXPANDED" merge --squash "$WORKTREE_BRANCH" 2>&1; then
     echo "Error: Squash merge failed — likely a conflict."
     echo "Rolling back..."
     git -C "$REPO_EXPANDED" reset --hard HEAD 2>/dev/null || true

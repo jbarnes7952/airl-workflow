@@ -40,7 +40,7 @@ while IFS='|' read -r issue_ref project user issue_status; do
     if [[ "$HAS_WORKTREE" == "0" ]]; then
         if [[ "$issue_status" == "assigned" ]]; then
             echo "FIXED: issue '$issue_ref' ($project, $user) assigned but no active worktree → queued"
-            db_exec "$DB" "UPDATE issue_queue SET status='queued', updated_at=datetime('now') WHERE issue_ref='$issue_ref';"
+            db_exec "$DB" "UPDATE issue_queue SET status='queued', assigned_to=NULL, worker_user_id=NULL, updated_at=datetime('now') WHERE issue_ref='$issue_ref';"
             FIXED=$((FIXED + 1))
         fi
         # queued issues without a worktree are normal — no action needed
@@ -99,6 +99,18 @@ while IFS='|' read -r identity user_id agent_arch agent_host; do
         fi
     fi
 done < <(db_exec "$DB" "SELECT identity, user_id, arch, host FROM agents WHERE status='active';")
+
+# Check supervisors: warn if active but no issue is assigned to them
+while IFS='|' read -r identity user_id project; do
+    HAS_ISSUE=$(db_exec "$DB" "SELECT COUNT(*) FROM issue_queue WHERE assigned_to='$identity' AND status='assigned';")
+    if [[ "$HAS_ISSUE" == "0" ]]; then
+        echo "WARN: supervisor '$identity' ($user_id, $project) is active but no issue is assigned to it"
+        echo "  → Run: bash scripts/claim-issue.sh <issue-ref> $identity [worktree-name]"
+        FIXED=$((FIXED+1))
+    else
+        OK=$((OK+1))
+    fi
+done < <(db_exec "$DB" "SELECT identity, user_id, project FROM agents WHERE role='supervisor' AND status='active';")
 
 # Check directors: mark idle if heartbeat_at is stale (session died without cleanup)
 # TTL = 300s (5 minutes) — heartbeat fires every 30s so 5 min means the session is gone

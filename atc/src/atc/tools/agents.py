@@ -1,0 +1,424 @@
+"""Phase 2 — agent lifecycle + tree observability.
+
+Tools:
+  register_director(host, arch, user, claude_account, checkouts, build_tools, max_supervisors)
+  register_supervisor(identity, project)
+  register_worker(identity, project, issue_ref, chunk_id='0')
+  register_researcher(identity)
+  register_test_enforcer(identity, worker_id, issue_ref)
+  unregister_{director,supervisor,worker,researcher,test_enforcer}(identity?)
+  heartbeat()
+  query_tree(root_identity?, active_only=True)
+
+Resource:
+  atc://tree   — live JSON snapshot of the active agent tree.
+
+Background task:
+  heartbeat_monitor — every 30s, marks agents with heartbeat_at older than
+                      90s as 'silent'.
+
+Authorization is enforced from the bearer-token identity. Callers can only
+do what their role allows; cross-role calls (e.g. a Critic trying to
+register a Supervisor) are rejected.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from typing import Any
+
+import asyncpg
+from mcp.server.fastmcp import FastMCP
+
+from atc.context import require_caller
+
+log = logging.getLogger("atc.tools.agents")
+
+
+async def _insert_with_unique_violation_handling(
+    conn: asyncpg.Connection,
+    sql: str,
+    *args: Any,
+    conflict_message: str,
+) -> dict[str, Any]:
+    try:
+        row = await conn.fetchrow(sql, *args)
+    except asyncpg.UniqueViolationError as exc:
+        raise ValueError(conflict_message) from exc
+    return dict(row)
+
+
+async def _tree_impl(
+    pool: asyncpg.Pool,
+    root_identity: str | None = None,
+    active_only: bool = True,
+) -> dict[str, Any]:
+    status_filter = (
+        "AND status IN ('active','blocked','silent','silent_parent')"
+        if active_only
+        else ""
+    )
+    if root_identity:
+        seed = "identity = $1"
+        args: tuple[Any, ...] = (root_identity,)
+    else:
+        seed = "role = 'director'"
+        args = ()
+
+    sql = f"""
+        WITH RECURSIVE tree AS (
+            SELECT identity, user_id, role, project, issue_ref, chunk_id,
+                   status, parent_identity, heartbeat_at, capabilities,
+                   created_at, updated_at, 0 AS depth
+              FROM agents
+             WHERE {seed} {status_filter}
+            UNION ALL
+            SELECT a.identity, a.user_id, a.role, a.project, a.issue_ref, a.chunk_id,
+                   a.status, a.parent_identity, a.heartbeat_at, a.capabilities,
+                   a.created_at, a.updated_at, t.depth + 1
+              FROM agents a
+              JOIN tree t ON a.parent_identity = t.identity
+             WHERE TRUE {status_filter}
+        )
+        SELECT * FROM tree ORDER BY depth, parent_identity, identity
+    """
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(sql, *args)
+    return {"agents": [dict(r) for r in rows], "count": len(rows)}
+
+
+async def _unregister(
+    conn: asyncpg.Connection,
+    target_identity: str,
+    caller_identity: str,
+) -> dict[str, Any]:
+    """Mark an agent idle. Caller must be the target itself or its direct parent."""
+    if target_identity != caller_identity:
+        parent = await conn.fetchval(
+            "SELECT parent_identity FROM agents WHERE identity = $1",
+            target_identity,
+        )
+        if parent != caller_identity:
+            raise PermissionError(
+                f"{caller_identity!r} cannot unregister {target_identity!r} "
+                f"— not self or direct parent (actual parent={parent!r})",
+            )
+    row = await conn.fetchrow(
+        "UPDATE agents SET status='idle', updated_at=datetime_now() "
+        "WHERE identity=$1 RETURNING identity, status, updated_at;",
+        target_identity,
+    )
+    if row is None:
+        raise ValueError(f"no agent with identity {target_identity!r}")
+    return dict(row)
+
+
+def register_tools(mcp: FastMCP, state: Any) -> None:
+    """Attach Phase 2 tools to the FastMCP instance. `state` carries the pool."""
+
+    # ────────────────────────── registration ──────────────────────────
+
+    @mcp.tool()
+    async def register_director(
+        host: str,
+        arch: str,
+        user: str,
+        claude_account: str | None = None,
+        checkouts: list[str] | None = None,
+        build_tools: list[str] | None = None,
+        max_supervisors: int = 5,
+    ) -> dict[str, Any]:
+        """Register (or refresh) the calling Director's presence and capabilities.
+
+        Idempotent. First call INSERTs the agents row; subsequent calls UPDATE
+        host/arch/capabilities and bump heartbeat. Identity comes from the
+        bearer token — callers can't spoof it.
+        """
+        caller = require_caller(role="director")
+        caps = {
+            "user": user,
+            "claude_account": claude_account,
+            "checkouts": checkouts or [],
+            "build_tools": build_tools or [],
+            "max_supervisors": max_supervisors,
+        }
+        async with state.pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """
+                INSERT INTO agents (identity, user_id, role, arch, host, capabilities,
+                                    status, heartbeat_at, created_at, updated_at)
+                VALUES ($1, 'default', 'director', $2, $3, $4::jsonb,
+                        'active', datetime_now(), datetime_now(), datetime_now())
+                ON CONFLICT (identity) DO UPDATE SET
+                    arch = EXCLUDED.arch,
+                    host = EXCLUDED.host,
+                    capabilities = EXCLUDED.capabilities,
+                    status = 'active',
+                    heartbeat_at = datetime_now(),
+                    updated_at = datetime_now()
+                RETURNING identity, role, status, heartbeat_at, created_at, updated_at;
+                """,
+                caller.identity, arch, host, json.dumps(caps),
+            )
+        return dict(row)
+
+    @mcp.tool()
+    async def register_supervisor(identity: str, project: str) -> dict[str, Any]:
+        """Spawn a Supervisor registration under the calling Director.
+
+        Fails if another active Supervisor exists for this project (enforced
+        by `uq_active_supervisor_per_project`). Fails if caller isn't a
+        Director, or identity doesn't look like a supervisor identity.
+        """
+        caller = require_caller(role="director")
+        if not identity.startswith("supervisor:"):
+            raise ValueError(f"identity must start with 'supervisor:', got {identity!r}")
+
+        async with state.pool.acquire() as conn:
+            try:
+                row = await conn.fetchrow(
+                    """
+                    INSERT INTO agents (identity, user_id, role, project, parent_identity,
+                                        status, heartbeat_at, created_at, updated_at)
+                    VALUES ($1, 'default', 'supervisor', $2, $3,
+                            'active', datetime_now(), datetime_now(), datetime_now())
+                    RETURNING identity, role, project, parent_identity, status, created_at;
+                    """,
+                    identity, project, caller.identity,
+                )
+            except asyncpg.UniqueViolationError as exc:
+                owner = await conn.fetchval(
+                    "SELECT identity FROM agents "
+                    "WHERE role='supervisor' AND project=$1 AND status='active'",
+                    project,
+                )
+                raise ValueError(
+                    f"project {project!r} already has active supervisor {owner!r}",
+                ) from exc
+        return dict(row)
+
+    @mcp.tool()
+    async def register_worker(
+        identity: str,
+        project: str,
+        issue_ref: str,
+        chunk_id: str = "0",
+    ) -> dict[str, Any]:
+        """Spawn a Worker under the calling Supervisor.
+
+        Fails if another active Worker owns the same (issue_ref, chunk_id).
+        Caller's project must match the requested project.
+        """
+        caller = require_caller(role="supervisor")
+        if not identity.startswith("worker:"):
+            raise ValueError(f"identity must start with 'worker:', got {identity!r}")
+
+        async with state.pool.acquire() as conn:
+            sup_project = await conn.fetchval(
+                "SELECT project FROM agents WHERE identity = $1",
+                caller.identity,
+            )
+            if sup_project != project:
+                raise ValueError(
+                    f"caller supervisor's project {sup_project!r} does not match "
+                    f"requested project {project!r}",
+                )
+            try:
+                row = await conn.fetchrow(
+                    """
+                    INSERT INTO agents (identity, user_id, role, project, issue_ref, chunk_id,
+                                        parent_identity, status, heartbeat_at,
+                                        created_at, updated_at)
+                    VALUES ($1, 'default', 'worker', $2, $3, $4, $5,
+                            'active', datetime_now(), datetime_now(), datetime_now())
+                    RETURNING identity, role, project, issue_ref, chunk_id,
+                              parent_identity, status, created_at;
+                    """,
+                    identity, project, issue_ref, chunk_id, caller.identity,
+                )
+            except asyncpg.UniqueViolationError as exc:
+                owner = await conn.fetchval(
+                    "SELECT identity FROM agents "
+                    "WHERE role='worker' AND issue_ref=$1 AND chunk_id=$2 AND status='active'",
+                    issue_ref, chunk_id,
+                )
+                raise ValueError(
+                    f"issue {issue_ref!r} chunk {chunk_id!r} already has active "
+                    f"worker {owner!r}",
+                ) from exc
+        return dict(row)
+
+    @mcp.tool()
+    async def register_researcher(identity: str) -> dict[str, Any]:
+        """Spawn a Researcher under the calling Director. Ephemeral role."""
+        caller = require_caller(role="director")
+        if not identity.startswith("researcher:"):
+            raise ValueError(f"identity must start with 'researcher:', got {identity!r}")
+        async with state.pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """
+                INSERT INTO agents (identity, user_id, role, parent_identity,
+                                    status, heartbeat_at, created_at, updated_at)
+                VALUES ($1, 'default', 'researcher', $2,
+                        'active', datetime_now(), datetime_now(), datetime_now())
+                RETURNING identity, role, parent_identity, status, created_at;
+                """,
+                identity, caller.identity,
+            )
+        return dict(row)
+
+    @mcp.tool()
+    async def register_test_enforcer(
+        identity: str,
+        worker_id: str,
+        issue_ref: str,
+    ) -> dict[str, Any]:
+        """Spawn a Test Enforcer under the calling Supervisor, linked to a Worker."""
+        caller = require_caller(role="supervisor")
+        if not identity.startswith("test-enforcer:"):
+            raise ValueError(
+                f"identity must start with 'test-enforcer:', got {identity!r}",
+            )
+        async with state.pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """
+                INSERT INTO agents (identity, user_id, role, issue_ref, parent_identity,
+                                    status, heartbeat_at, created_at, updated_at)
+                VALUES ($1, 'default', 'test-enforcer', $2, $3,
+                        'active', datetime_now(), datetime_now(), datetime_now())
+                RETURNING identity, role, issue_ref, parent_identity, status, created_at;
+                """,
+                identity, issue_ref, caller.identity,
+            )
+        return {**dict(row), "worker_id": worker_id}
+
+    # ────────────────────────── heartbeat ──────────────────────────
+
+    @mcp.tool()
+    async def heartbeat() -> dict[str, Any]:
+        """Mark the calling agent as alive. Call every ~30s.
+
+        If the agent was 'silent' or 'silent_parent', it flips back to
+        'active'. If no agents row exists, raises — the caller should
+        register first.
+        """
+        caller = require_caller()
+        async with state.pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """
+                UPDATE agents
+                   SET heartbeat_at = datetime_now(),
+                       updated_at   = datetime_now(),
+                       status = CASE
+                                  WHEN status IN ('silent','silent_parent') THEN 'active'
+                                  ELSE status
+                                END
+                 WHERE identity = $1
+                RETURNING identity, role, status, heartbeat_at;
+                """,
+                caller.identity,
+            )
+            if row is None:
+                raise ValueError(
+                    f"heartbeat called by {caller.identity!r} but no agents row "
+                    f"exists — call register_{caller.role} first.",
+                )
+        return dict(row)
+
+    # ────────────────────────── unregistration ──────────────────────────
+
+    @mcp.tool()
+    async def unregister_director(identity: str | None = None) -> dict[str, Any]:
+        caller = require_caller(role="director")
+        target = identity or caller.identity
+        async with state.pool.acquire() as conn:
+            return await _unregister(conn, target, caller.identity)
+
+    @mcp.tool()
+    async def unregister_supervisor(identity: str) -> dict[str, Any]:
+        caller = require_caller()
+        async with state.pool.acquire() as conn:
+            return await _unregister(conn, identity, caller.identity)
+
+    @mcp.tool()
+    async def unregister_worker(identity: str) -> dict[str, Any]:
+        caller = require_caller()
+        async with state.pool.acquire() as conn:
+            return await _unregister(conn, identity, caller.identity)
+
+    @mcp.tool()
+    async def unregister_researcher(identity: str) -> dict[str, Any]:
+        caller = require_caller()
+        async with state.pool.acquire() as conn:
+            return await _unregister(conn, identity, caller.identity)
+
+    @mcp.tool()
+    async def unregister_test_enforcer(identity: str) -> dict[str, Any]:
+        caller = require_caller()
+        async with state.pool.acquire() as conn:
+            return await _unregister(conn, identity, caller.identity)
+
+    # ────────────────────────── tree observability ──────────────────────────
+
+    @mcp.tool()
+    async def query_tree(
+        root_identity: str | None = None,
+        active_only: bool = True,
+    ) -> dict[str, Any]:
+        """Return the agent tree rooted at `root_identity` (default: all Directors).
+
+        Set `active_only=False` to include idle/terminal agents too.
+        """
+        _ = require_caller()
+        return await _tree_impl(
+            state.pool, root_identity=root_identity, active_only=active_only,
+        )
+
+    @mcp.resource("atc://tree")
+    async def tree_resource() -> str:
+        """Live agent tree as JSON. Renders in Claude via @-reference."""
+        data = await _tree_impl(state.pool)
+        return json.dumps(data, default=str, indent=2)
+
+
+# ─────────────────────────── background task ───────────────────────────
+
+
+async def heartbeat_monitor(
+    state: Any,
+    interval_sec: int = 30,
+    timeout_sec: int = 90,
+) -> None:
+    """Periodic task: mark agents whose heartbeat is stale as 'silent'.
+
+    Runs as an asyncio task launched from server.py's lifespan. Failures
+    inside one pass are logged; the loop continues.
+    """
+    log.info(
+        "heartbeat_monitor starting (interval=%ds timeout=%ds)",
+        interval_sec, timeout_sec,
+    )
+    while True:
+        try:
+            await asyncio.sleep(interval_sec)
+            async with state.pool.acquire() as conn:
+                result = await conn.execute(
+                    f"""
+                    UPDATE agents
+                       SET status = 'silent', updated_at = datetime_now()
+                     WHERE status = 'active'
+                       AND heartbeat_at IS NOT NULL
+                       AND heartbeat_at::timestamp
+                           < (now() AT TIME ZONE 'UTC') - INTERVAL '{timeout_sec} seconds'
+                    """,
+                )
+                # result looks like "UPDATE 0" / "UPDATE 2"
+                if not result.endswith(" 0"):
+                    log.info("heartbeat_monitor: %s", result)
+        except asyncio.CancelledError:
+            log.info("heartbeat_monitor cancelled")
+            raise
+        except Exception:
+            log.exception("heartbeat_monitor loop error (continuing)")

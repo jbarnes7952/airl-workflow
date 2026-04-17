@@ -26,6 +26,20 @@ PROJECT_VAL="NULL"
 PARENT_VAL="NULL"
 [[ -n "$PARENT" ]] && PARENT_VAL="'$PARENT'"
 
+# ── Enforce one active Supervisor per project ───────────────────────────────
+if [[ -n "$PROJECT" ]]; then
+    EXISTING=$(db_exec "$DB" "
+        SELECT identity FROM agents
+        WHERE role='supervisor' AND project='$PROJECT' AND status='active'
+          AND identity != '$IDENTITY';
+    ")
+    if [[ -n "$EXISTING" ]]; then
+        echo "ERROR: Project '$PROJECT' already has an active supervisor: $EXISTING" >&2
+        echo "Kill or unregister the existing supervisor first." >&2
+        exit 1
+    fi
+fi
+
 db_exec "$DB" "
 BEGIN EXCLUSIVE;
 INSERT OR IGNORE INTO agents (identity, user_id, role, project, status, arch, host, parent_identity, heartbeat_at)

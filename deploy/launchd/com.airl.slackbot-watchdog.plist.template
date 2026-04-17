@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  AIRL Slack bot watchdog — runs every 60s via StartInterval. Installer
+  substitutes @ROOT_DIR@ and @HOME@.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.airl.slackbot-watchdog</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>@ROOT_DIR@/scripts/slackbot-watchdog.sh</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>@ROOT_DIR@</string>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <key>StartInterval</key>
+    <integer>60</integer>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>HOME</key>
+        <string>@HOME@</string>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+        <key>AIRL_WORKFLOW_DIR</key>
+        <string>@ROOT_DIR@</string>
+    </dict>
+
+    <key>StandardOutPath</key>
+    <string>@ROOT_DIR@/logs/slackbot-watchdog.stdout.log</string>
+
+    <key>StandardErrorPath</key>
+    <string>@ROOT_DIR@/logs/slackbot-watchdog.stderr.log</string>
+</dict>
+</plist>

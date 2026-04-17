@@ -9,20 +9,7 @@ Multi-agent workflow orchestration for the AIRL project ecosystem. Five Claude C
 
 ## Project Registry
 
-| Repo | Language | Purpose |
-|------|----------|---------|
-| `repos/AIRL` | Rust + AIRL | Core language; produces g3 compiler |
-| `repos/CairLI` | AIRL | CLI framework |
-| `repos/airline` | AIRL | Async framework |
-| `repos/AIRL_castle` | AIRL | Kafka SDK |
-| `repos/airl_kafka_cli` | AIRL | Kafka CLI client |
-| `repos/AirTraffic` | AIRL | MCP server framework |
-| `repos/AirLog` | AIRL | Structured logging framework |
-| `repos/AIRLOS` | C + asm | Capability-based microkernel |
-| `repos/airshell` | AIRL | Interactive shell for AIRLOS |
-| `repos/AirLock` | AIRL | SSH client for AIRLOS |
-| `repos/canopy` | AIRL | Algebraic TUI framework |
-| `repos/AirMux` | AIRL + C | Terminal multiplexer (tmux-like, Canopy-based) |
+**See `~/repos/AIRL/ECOSYSTEM.md` for the complete, authoritative project list.** Do not maintain a copy here — read ECOSYSTEM.md at dispatch time to get current repos, versions, and dependencies.
 
 ## Quick Reference
 
@@ -74,5 +61,7 @@ At session end: `bash scripts/unregister-director.sh $DIRECTOR_ID`
 
 - The Critic communicates only with the Approver — never with other roles
 - The Merger only acts on valid Approval Specs — no informal merges
-- One Worker active per project at a time
+- One Supervisor active per project at a time — enforced by register-supervisor.sh
+- Supervisors spawn parallel Workers for independent files/issues — this is the primary reason Workers exist
+- Each Worker gets its own worktree and branch; multiple Workers may operate on the same project simultaneously if they touch independent files
 - Workers never merge to main — only the Merger does

@@ -64,6 +64,20 @@ Run `dispatch.sh` for each issue (or the issues were already queued by intake.sh
 ### Simple requests
 For trivial tasks ("fix typo in CairLI README"), skip the formal spec and implement directly — no dispatch, no Worker spawn.
 
+### Claiming issues for direct work
+
+When you work an issue directly (single-file task, no Worker spawn), you MUST claim the issue in the DB so the dashboard reflects your work:
+
+```bash
+# Claim issue + register worktree in one call:
+bash scripts/claim-issue.sh <issue-ref> <your-identity> [worktree-name]
+
+# Example:
+bash scripts/claim-issue.sh SPEC-jbarnes-2026-005 supervisor-airl supervisor-airl-spec005
+```
+
+This updates `issue_queue` to `assigned` and optionally registers the worktree. Without this, the dashboard shows 0 active sessions even while you're working. **Do this before starting implementation.**
+
 ## Dispatch Protocol
 
 1. Check `issue_queue` for the highest-priority unassigned issue (lowest priority number)
@@ -120,6 +134,54 @@ When presenting to the user, include:
 
 Use `query.sh escalations` to list open escalations.
 
+## Worker Completion → Test Enforcement → Critic Flow
+
+When a Worker signals `{type: "implementation-complete"}` via SendMessage:
+
+### Step 1: Spawn Test Enforcer
+
+```
+Agent(
+  name: "te-{project}-{issue-ref}",   ← REQUIRED: te-* prefix for hook auto-registration
+  model: "sonnet",
+  run_in_background: true,
+  prompt: """
+You are test-enforcer:{project}:{issue-ref}.
+Read agents/test-enforcer.md for full instructions.
+
+Worker:     {worker-id}
+Issue:      {issue-ref}
+Worktree:   ~/repos/{project}/.worktrees/{worktree-name}
+Supervisor: {your-supervisor-identity} (send te-complete SendMessage here)
+airl-workflow root: /mnt/b6d8b397-9fc1-42ac-a0da-8664a73d4ee9/airl-workflow
+"""
+)
+```
+
+The `post-agent-spawn.sh` hook auto-registers the TE. No explicit register call needed.
+
+### Step 2: Wait for TE SendMessage
+
+TE sends `{type: "te-complete", status: "passed"|"failed", artifact_path: "..."}`.
+
+### Step 3a: TE passed → submit
+
+```bash
+bash scripts/submit.sh {worker-id} {issue-ref} "{summary}" "{test-results}" {bump-type}
+```
+
+The `pre-submit-te-gate.sh` hook verifies TE status automatically before allowing this call through.
+
+### Step 3b: TE failed → re-spawn Worker
+
+Read the TE artifact (`artifacts/te-reports/TE-....md`) for specific failures. Re-spawn the Worker with that context — Worker fixes the **implementation** (not the tests). After Worker signals `implementation-complete` again, spawn a fresh TE (new round). Repeat until TE passes.
+
+### Step 4: Critic fix requests (after TE has already passed)
+
+Re-spawn Worker with the Critic fix-request artifact. TE gate is already satisfied — no new TE cycle. Supervisor calls `submit.sh` directly after Worker re-signals completion.
+
+---
+
 ## Spawning Agents
 
 Use these model assignments when spawning subagents:
@@ -127,6 +189,7 @@ Use these model assignments when spawning subagents:
 | Agent | Model | Rationale |
 |-------|-------|-----------|
 | Worker | `sonnet` | Full coding capability for implementation and tests |
+| Test Enforcer | `sonnet` | Test writing and g3 execution — full compiler access needed |
 | Critic | `opus` | Adversarial analysis, ethos judgment, subtle correctness detection |
 | Approver | `haiku` | Checklist-driven routing — mechanical, rule-based |
 | Merger | `haiku` | Validate spec, squash merge, run tests — fully mechanical |
