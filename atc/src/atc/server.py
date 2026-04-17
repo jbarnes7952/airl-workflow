@@ -39,6 +39,7 @@ from atc.tools import forge as tools_forge
 from atc.tools import overseer as tools_overseer
 from atc.tools import queue as tools_queue
 from atc.tools import signals as tools_signals
+from atc.tools import tokens as tools_tokens
 
 log = logging.getLogger("atc")
 
@@ -139,6 +140,9 @@ tools_forge.register_tools(mcp, state)
 
 # Phase 9 tools: audit, version bumps, Slack, fixpoint, test enforcement, CI failures.
 tools_aux.register_tools(mcp, state)
+
+# Phase 10 tools: ephemeral token minting.
+tools_tokens.register_tools(mcp, state)
 
 
 # ─────────────────── Liveness endpoint (no auth) ───────────────────
