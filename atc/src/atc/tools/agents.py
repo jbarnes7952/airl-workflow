@@ -112,6 +112,19 @@ async def _unregister(
     )
     if row is None:
         raise ValueError(f"no agent with identity {target_identity!r}")
+    # Revoke any live ephemeral tokens for the departing agent and audit the
+    # action. The UPDATE may affect 0 rows if the target used a static token
+    # (e.g. Director) — that's fine; we still record the intent.
+    await conn.execute(
+        "UPDATE ephemeral_tokens SET revoked_at = datetime_now() "
+        "WHERE identity = $1 AND revoked_at IS NULL;",
+        target_identity,
+    )
+    await conn.execute(
+        "INSERT INTO audit_log (actor, action, target, detail, logged_at) "
+        "VALUES ($1, 'revoke_ephemeral_tokens', $2, NULL, datetime_now());",
+        caller_identity, target_identity,
+    )
     return dict(row)
 
 

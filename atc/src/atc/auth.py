@@ -64,6 +64,79 @@ def verify_token(
     return record
 
 
+async def verify_token_async(
+    token: str,
+    tokens: dict[str, TokenRecord],
+    pool,  # asyncpg.Pool | None
+) -> TokenRecord:
+    """Resolve a bearer token. Static map wins; ephemeral_tokens is the fallback.
+
+    On ephemeral hit, validates revoked_at IS NULL AND expires_at > now(),
+    fires a best-effort `last_used_at` update (fire-and-forget), and returns
+    a TokenRecord. On expired/revoked: InvalidTokenError.
+
+    When pool is None, falls back to static-only (boot-time safety).
+    """
+    record = tokens.get(token)
+    if record is not None:
+        return record
+    if pool is None:
+        raise InvalidTokenError("unknown bearer token")
+
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            """
+            SELECT identity, role, parent_identity, revoked_at, expires_at
+              FROM ephemeral_tokens
+             WHERE token = $1
+            """,
+            token,
+        )
+    if row is None:
+        raise InvalidTokenError("unknown bearer token")
+    if row["revoked_at"] is not None:
+        raise InvalidTokenError("token revoked")
+    # expires_at is stored as TEXT in 'YYYY-MM-DD HH:MM:SS' UTC. Compare
+    # server-side via a second round trip to avoid Python timezone drift.
+    still_valid = await _expires_in_future(pool, token)
+    if not still_valid:
+        raise InvalidTokenError("token expired")
+
+    # Fire-and-forget last_used_at update. Do NOT block the request path.
+    import asyncio as _asyncio  # local import to avoid module-level dep change
+    _asyncio.create_task(_touch_last_used(pool, token))
+
+    return TokenRecord(
+        identity=row["identity"],
+        role=row["role"],
+        parent_identity=row["parent_identity"],
+    )
+
+
+async def _expires_in_future(pool, token: str) -> bool:
+    async with pool.acquire() as conn:
+        r = await conn.fetchval(
+            "SELECT expires_at > to_char(now() AT TIME ZONE 'UTC', "
+            "'YYYY-MM-DD HH24:MI:SS') "
+            "FROM ephemeral_tokens WHERE token = $1",
+            token,
+        )
+    return bool(r)
+
+
+async def _touch_last_used(pool, token: str) -> None:
+    try:
+        async with pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE ephemeral_tokens SET last_used_at = datetime_now() "
+                "WHERE token = $1",
+                token,
+            )
+    except Exception:
+        # Best-effort telemetry; swallow to avoid unhandled-task-exception logs.
+        pass
+
+
 def extract_bearer(authorization_header: str | None) -> str:
     """Parse an Authorization header, returning the bearer token portion."""
     if not authorization_header:
