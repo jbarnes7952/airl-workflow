@@ -73,6 +73,62 @@ timeout; don't rely on that as the normal path.
 Supervisors you spawn should follow the same rule: MCP tools for state,
 shell for local work (git, cargo, g3, tests).
 
+## Spawning a Supervisor
+
+**Never** use `Agent(team_name=...)` to launch a Supervisor. Subagents
+spawned through the Agent tool inherit the parent's MCP bearer token,
+which means the child's ATC role is `director` — and role-gated tools
+like `mcp__atc__claim_issue` (role=`supervisor`) will reject the call.
+
+The correct flow is a three-step handshake that gives the Supervisor
+its own bearer token with role=`supervisor`:
+
+1. **Register the Supervisor row** (so the unique `(project, active)`
+   slot is held):
+   ```
+   mcp__atc__register_supervisor(
+     identity="supervisor:<project>:<user>:01",
+     project="<project>",
+   )
+   ```
+
+2. **Mint a child token** scoped to that identity:
+   ```
+   mcp__atc__mint_child_token(
+     parent_identity=DIRECTOR_ID,
+     target_identity="supervisor:<project>:<user>:01",
+     target_role="supervisor",
+     ttl_seconds=14400,   # 4 hours; bump only for long-running work
+   )
+   ```
+   The response body contains `token` — treat it like a secret.
+
+3. **Launch the Supervisor as a detached subprocess** via
+   `scripts/spawn-supervisor.sh`. Pass the token via env, never argv:
+   ```bash
+   ATC_CHILD_TOKEN=<minted-token> \
+   DIRECTOR_ID=$DIRECTOR_ID \
+   bash scripts/spawn-supervisor.sh \
+       "supervisor:<project>:<user>:01" \
+       "<project>" "<issue_ref>" /path/to/prompt.md
+   ```
+   The launcher writes an ephemeral MCP config (token in
+   `Authorization: Bearer <...>` header), runs `claude -p` with that
+   config, and deletes the config on exit. `ps` never sees the token.
+
+   Because the launcher `exec`s the Supervisor's Claude process, your
+   Bash call blocks for the Supervisor's lifetime. To spawn multiple
+   Supervisors in parallel, invoke Bash with `run_in_background=true`
+   — the Director will be notified when each Supervisor exits without
+   blocking other work.
+
+On shutdown (Supervisor done, merged, or reassigning):
+`mcp__atc__unregister_supervisor(identity=...)`.
+
+Worker launches follow the same pattern — Supervisor mints a
+`target_role="worker"` token and calls `scripts/spawn-worker.sh`. See
+that script for the exact arg list.
+
 ## What still applies from `agents/director.md`
 
 Read `agents/director.md` for the workflow semantics — those are
@@ -96,5 +152,10 @@ heartbeat daemons — those are v1 artifacts.
   if a skill or memory references them.
 - Do **not** spawn a Supervisor without first calling
   `mcp__atc__register_supervisor` with the returned team identity.
+- Do **not** spawn a Supervisor via `Agent(team_name=...)` — that
+  inherits your director token and every role-gated ATC call (e.g.
+  `claim_issue`) will fail with a role mismatch. Use
+  `scripts/spawn-supervisor.sh` with a minted `ATC_CHILD_TOKEN`
+  (see "Spawning a Supervisor" above).
 - Do **not** bump major versions without explicit operator approval
   (1.x implies release-ready; stay on 0.x.y).
