@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# start-v2 — Launch the v2 AIRL Director (ATC MCP backend).
+#
+# Differences from v1 (./start / ./airl-director.sh):
+#   - No SQLite init. db/workflow.db is retired; state lives in ATC Postgres.
+#   - No director-poll.sh. ATC owns dispatch state server-side.
+#   - No shell-script heartbeat. Director calls mcp__atc__heartbeat itself.
+#   - No register-director.sh. Director calls mcp__atc__register_director
+#     in-session (identity comes from the bearer token, which the shell
+#     cannot see — registration has to happen inside the Claude session).
+#
+# Prereq: the `atc` MCP server is registered for this user under
+#   ~/.claude.json (see atc/README.md "Configure the user's client host").
+
+set -euo pipefail
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+
+export AIRL_USER="${AIRL_USER:-$(whoami)}"
+export DIRECTOR_TAG="$$"
+export AIRL_HOST="$(hostname -s)"
+export AIRL_ARCH="$(uname -m)"
+
+# Verify the atc MCP is reachable before launching Claude.
+if ! claude mcp list 2>&1 | grep -qE '^atc:.*Connected'; then
+  echo "[start-v2] ERROR: atc MCP server is not connected." >&2
+  echo "  Diagnose with: claude mcp list" >&2
+  echo "  Setup guide:   atc/README.md \"Configure the user's client host\"" >&2
+  exit 1
+fi
+
+cat <<EOF
+[start-v2] Launching v2 AIRL Director
+  user:         $AIRL_USER
+  host/arch:    $AIRL_HOST / $AIRL_ARCH
+  DIRECTOR_TAG: $DIRECTOR_TAG
+  backend:      atc (SSE → http://192.168.0.135:8765/sse)
+  prompt:       agents/director-v2.md (+ agents/director.md for semantics)
+
+EOF
+
+exec claude --permission-mode auto \
+  --allowedTools "Bash(*) Edit Read Write Glob Grep Agent mcp__atc__*" \
+  --append-system-prompt-file "$SCRIPT_DIR/agents/director-v2.md" \
+  --name "director:workflow:${AIRL_USER}"

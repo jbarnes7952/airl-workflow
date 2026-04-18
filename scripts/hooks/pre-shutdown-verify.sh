@@ -1,120 +1,139 @@
 #!/usr/bin/env bash
-# PreToolUse hook: block shutdown_request SendMessages unless the target agent
-# has no active worktrees or workers. Forces the operator to verify before
-# killing agents that might have in-progress work.
+# PreToolUse hook: block shutdown_request SendMessages when the target agent
+# has active children or active worktrees recorded in ATC Postgres.
+#
+# v2 rewrite — queries ATC Postgres (source of truth) instead of the retired
+# v1 SQLite DB. Fails open (exit 0) if Postgres is unreachable or the target
+# can't be resolved: the Director is expected to self-verify in that case,
+# and false-positive blocks (v1 DB stale state) are worse than missed checks.
+#
+# Connection config: standard libpq env vars (PGHOST/PGPORT/PGUSER/PGPASSWORD/
+# PGDATABASE) OR a dotfile at ~/.atc-client.env sourced before psql invocation.
+# Defaults: host=192.168.0.135 port=5432 user=atc dbname=atc.
 #
 # Exit 0 = allow. Exit 2 = block with message shown to Claude.
 set -euo pipefail
 
-DB="/mnt/b6d8b397-9fc1-42ac-a0da-8664a73d4ee9/airl-workflow/db/workflow.db"
 INPUT="$(cat)"
 
-# Extract the message content — only gate shutdown_request
-MESSAGE="$(echo "$INPUT" | python3 -c "
+# --- 1. Only act on shutdown_request messages ---
+MESSAGE="$(printf '%s' "$INPUT" | python3 -c "
 import sys, json
 d = json.load(sys.stdin)
-ti = d.get('tool_input', {})
-msg = ti.get('message', '')
-if isinstance(msg, dict):
-    if msg.get('type') == 'shutdown_request':
-        print('shutdown')
-    else:
-        print('')
-elif 'shutdown_request' in str(msg):
+msg = d.get('tool_input', {}).get('message', '')
+if isinstance(msg, dict) and msg.get('type') == 'shutdown_request':
+    print('shutdown')
+elif isinstance(msg, str) and 'shutdown_request' in msg:
     print('shutdown')
 else:
     print('')
 " 2>/dev/null || echo "")"
 
-if [[ "$MESSAGE" != "shutdown" ]]; then
-    exit 0
-fi
+[[ "$MESSAGE" == "shutdown" ]] || exit 0
 
-# Extract the target agent name
-TARGET="$(echo "$INPUT" | python3 -c "
+TARGET="$(printf '%s' "$INPUT" | python3 -c "
 import sys, json
-d = json.load(sys.stdin)
-print(d.get('tool_input', {}).get('to', ''))
+print(json.load(sys.stdin).get('tool_input', {}).get('to', ''))
 " 2>/dev/null || echo "")"
 
-if [[ -z "$TARGET" ]]; then
-    exit 0
+[[ -n "$TARGET" ]] || exit 0
+
+# --- 2. Load ATC Postgres connection config ---
+if [[ -f "$HOME/.atc-client.env" ]]; then
+    # shellcheck disable=SC1091
+    set -a; source "$HOME/.atc-client.env"; set +a
+fi
+: "${PGHOST:=192.168.0.135}"
+: "${PGPORT:=5432}"
+: "${PGUSER:=atc}"
+: "${PGDATABASE:=atc}"
+export PGHOST PGPORT PGUSER PGDATABASE PGPASSWORD PGCONNECT_TIMEOUT=3
+
+command -v psql >/dev/null 2>&1 || exit 0   # psql missing → fail open
+
+# --- 3. Translate teammate name → ATC identity pattern ---
+# Teammate names are e.g. "supervisor-airl-workflow"; ATC identities are
+# "role:project:user:instance". Accept either form. If the TARGET contains a
+# colon, treat it as an exact identity; otherwise derive role + project by
+# splitting on the first hyphen ("supervisor-airl-workflow" → role=supervisor,
+# project=airl-workflow).
+if [[ "$TARGET" == *:* ]]; then
+    IDENTITY_EXPR="identity = '$TARGET' OR parent_identity = '$TARGET'"
+    PROJECT_EXPR=""
+else
+    ROLE="${TARGET%%-*}"
+    PROJECT="${TARGET#*-}"
+    IDENTITY_EXPR="(role = '$ROLE' AND project = '$PROJECT')"
+    PROJECT_EXPR="AND repo = '$PROJECT'"
 fi
 
-# Resolve the agent's project from the DB (if registered)
-AGENT_PROJECT=$(sqlite3 -cmd ".timeout 5000" "$DB" "
-    SELECT COALESCE(project,'') FROM agents
-    WHERE identity='${TARGET}' AND user_id='jbarnes' LIMIT 1;
-" 2>/dev/null || echo "")
-
-PROBLEMS=""
-
-# Check 1: active worktrees matching agent name, identity, or project
-ACTIVE_WT=$(sqlite3 -cmd ".timeout 5000" "$DB" "
-    SELECT COUNT(*) FROM worktrees
-    WHERE (worker_id LIKE '%${TARGET}%' OR name LIKE '%${TARGET}%'
-           $([ -n "$AGENT_PROJECT" ] && echo "OR repo LIKE '%${AGENT_PROJECT}%'"))
-    AND status IN ('active', 'submitted')
-    AND user_id='jbarnes';
-" 2>/dev/null || echo "0")
-
-if [[ "$ACTIVE_WT" -gt 0 ]]; then
-    WT_LIST=$(sqlite3 -cmd ".timeout 5000" "$DB" "
-        SELECT name || ' (' || status || ', ' || issue_ref || ')'
-        FROM worktrees
-        WHERE (worker_id LIKE '%${TARGET}%' OR name LIKE '%${TARGET}%'
-               $([ -n "$AGENT_PROJECT" ] && echo "OR repo LIKE '%${AGENT_PROJECT}%'"))
-        AND status IN ('active', 'submitted')
-        AND user_id='jbarnes';
-    " 2>/dev/null || echo "(query failed)")
-    PROBLEMS="${PROBLEMS}Active worktrees (${ACTIVE_WT}):\n${WT_LIST}\n\n"
+# --- 4. Active children (agents where parent matches the target) ---
+# For colon-identity TARGETs: children have parent_identity = TARGET.
+# For hyphen-form TARGETs: children have a parent_identity whose role/project
+# segment matches; use a LIKE on role:project: prefix.
+if [[ "$TARGET" == *:* ]]; then
+    CHILD_WHERE="parent_identity = '$TARGET'"
+else
+    CHILD_WHERE="parent_identity LIKE '${ROLE}:${PROJECT}:%'"
 fi
 
-# Check 2: active agents that are children or the target itself
-ACTIVE_WORKERS=$(sqlite3 -cmd ".timeout 5000" "$DB" "
+ACTIVE_CHILDREN=$(psql -tAq -c "
     SELECT COUNT(*) FROM agents
-    WHERE status='active'
-    AND (parent_identity LIKE '%${TARGET}%' OR identity='${TARGET}')
-    AND user_id='jbarnes';
+    WHERE status = 'active' AND ($CHILD_WHERE);
+" 2>/dev/null || echo "?")
+
+[[ "$ACTIVE_CHILDREN" == "?" ]] && exit 0   # connection failed → fail open
+
+CHILD_LIST=""
+if [[ "$ACTIVE_CHILDREN" -gt 0 ]]; then
+    CHILD_LIST=$(psql -tAq -c "
+        SELECT identity || '  (' || role || ', ' || COALESCE(project,'-') || ')'
+        FROM agents
+        WHERE status = 'active' AND ($CHILD_WHERE)
+        ORDER BY identity;
+    " 2>/dev/null || echo "(child query failed)")
+fi
+
+# --- 5. Active worktrees tied to the agent ---
+if [[ "$TARGET" == *:* ]]; then
+    WT_WHERE="owner_identity = '$TARGET' OR worker_id = '$TARGET'"
+else
+    WT_WHERE="(owner_identity LIKE '${ROLE}:${PROJECT}:%' OR repo = '$PROJECT')"
+fi
+
+ACTIVE_WT=$(psql -tAq -c "
+    SELECT COUNT(*) FROM worktrees
+    WHERE status IN ('active','submitted') AND ($WT_WHERE);
 " 2>/dev/null || echo "0")
 
-if [[ "$ACTIVE_WORKERS" -gt 0 ]]; then
-    WORKER_LIST=$(sqlite3 -cmd ".timeout 5000" "$DB" "
-        SELECT identity || ' (' || role || ', ' || COALESCE(project,'no-project') || ')'
-        FROM agents
-        WHERE status='active'
-        AND (parent_identity LIKE '%${TARGET}%' OR identity='${TARGET}')
-        AND user_id='jbarnes';
-    " 2>/dev/null || echo "(query failed)")
-    PROBLEMS="${PROBLEMS}Active agents (${ACTIVE_WORKERS}):\n${WORKER_LIST}\n\n"
+WT_LIST=""
+if [[ "$ACTIVE_WT" -gt 0 ]]; then
+    WT_LIST=$(psql -tAq -c "
+        SELECT name || '  (' || status || ', ' || COALESCE(issue_ref,'-') || ')'
+        FROM worktrees
+        WHERE status IN ('active','submitted') AND ($WT_WHERE)
+        ORDER BY name;
+    " 2>/dev/null || echo "(worktree query failed)")
 fi
 
-# Check 3: worktree directories on disk for the agent's project
-if [[ -n "$AGENT_PROJECT" ]]; then
-    REPO_PATH="$HOME/repos/$AGENT_PROJECT"
-    if [[ -d "$REPO_PATH/.worktrees" ]]; then
-        DISK_WT=$(find "$REPO_PATH/.worktrees" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l)
-        if [[ "$DISK_WT" -gt 0 ]]; then
-            DISK_LIST=$(find "$REPO_PATH/.worktrees" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null)
-            PROBLEMS="${PROBLEMS}Worktree directories on disk (${DISK_WT}) in ${REPO_PATH}/.worktrees/:\n${DISK_LIST}\n\n"
+# --- 6. Emit block or allow ---
+if [[ "$ACTIVE_CHILDREN" -gt 0 || "$ACTIVE_WT" -gt 0 ]]; then
+    {
+        echo "SHUTDOWN BLOCKED — agent '$TARGET' still has in-progress work in ATC."
+        echo
+        if [[ "$ACTIVE_CHILDREN" -gt 0 ]]; then
+            echo "Active children ($ACTIVE_CHILDREN):"
+            echo "$CHILD_LIST" | sed 's/^/  /'
+            echo
         fi
-    fi
-fi
-
-if [[ -n "$PROBLEMS" ]]; then
-    cat <<EOF
-SHUTDOWN BLOCKED — agent '${TARGET}' may have in-progress work.
-
-$(echo -e "$PROBLEMS")
-Before shutting down, verify:
-  1. No uncommitted changes in worktrees (git status in each)
-  2. No active workers spawned by this agent
-  3. The operator has approved the shutdown
-
-Check the state, then ask the operator before proceeding.
-EOF
+        if [[ "$ACTIVE_WT" -gt 0 ]]; then
+            echo "Active worktrees ($ACTIVE_WT):"
+            echo "$WT_LIST" | sed 's/^/  /'
+            echo
+        fi
+        echo "Before shutting down, unregister/close the children or finish the worktrees."
+    } >&2
     exit 2
 fi
 
-# No active work found — allow shutdown
 exit 0

@@ -17,6 +17,7 @@ artifacts/specs/
 
 # Claude Code internal state
 .claude/worktrees/
+.claude/scheduled_tasks.lock
 .z3-trace
 
 # Slack bot runtime state (logs, pid, watchdog counters)
