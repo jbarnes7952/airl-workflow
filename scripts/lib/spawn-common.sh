@@ -139,6 +139,7 @@ echo "[spawn] pane=$pane_title  mcp_cfg=$mcp_cfg"
 echo "[spawn] prompt=$prompt_file"
 echo "----"
 claude \\
+    --model "${ATC_SPAWN_MODEL:-claude-sonnet-4-6}" \\
     --mcp-config "$mcp_cfg" \\
     --allowedTools "$ATC_CLAUDE_ALLOWED_TOOLS" \\
     --output-format stream-json --verbose --include-partial-messages \\
@@ -164,6 +165,7 @@ EOF
     local prompt_content
     prompt_content="$(cat "$prompt_file")"
     exec claude \
+        --model "${ATC_SPAWN_MODEL:-claude-sonnet-4-6}" \
         --mcp-config "$mcp_cfg" \
         --allowedTools "$ATC_CLAUDE_ALLOWED_TOOLS" \
         -p "$prompt_content"
