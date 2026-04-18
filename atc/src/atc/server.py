@@ -169,6 +169,78 @@ async def http_health(_: Request) -> Response:
         return JSONResponse({"status": "error", "detail": str(exc)}, status_code=503)
 
 
+# ─────────────────── Usage reporting endpoint ─────────────────────
+
+
+async def http_agent_usage(request: Request) -> Response:
+    """Plain HTTP `POST /agent_usage` for Claude Code Stop hooks.
+
+    Body JSON: {input_tokens, output_tokens, cache_read_input_tokens,
+    cache_creation_input_tokens, turn_uuid, session_id?}. `turn_uuid`
+    dedupes repeat firings (Claude's stop_hook_active path can re-run
+    the hook; flaky networks can retry). Identity comes from the bearer
+    token — callers cannot spoof it.
+    """
+    if state.pool is None:
+        return JSONResponse({"status": "starting"}, status_code=503)
+
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "body must be valid JSON"}, status_code=400)
+
+    turn_uuid = body.get("turn_uuid")
+    if not isinstance(turn_uuid, str) or not turn_uuid:
+        return JSONResponse({"error": "turn_uuid required"}, status_code=400)
+
+    def _int(field: str) -> int:
+        v = body.get(field, 0)
+        return int(v) if isinstance(v, (int, float)) else 0
+
+    in_toks = _int("input_tokens")
+    out_toks = _int("output_tokens")
+    cache_read = _int("cache_read_input_tokens")
+    cache_create = _int("cache_creation_input_tokens")
+    session_id = body.get("session_id")
+    if session_id is not None and not isinstance(session_id, str):
+        session_id = None
+
+    caller: TokenRecord = request.state.caller
+    async with state.pool.acquire() as conn:
+        async with conn.transaction():
+            inserted = await conn.fetchval(
+                """
+                INSERT INTO agent_usage (
+                    identity, input_tokens, output_tokens,
+                    cache_read_input_tokens, cache_creation_input_tokens,
+                    session_id, turn_uuid
+                )
+                VALUES ($1,$2,$3,$4,$5,$6,$7)
+                ON CONFLICT (turn_uuid) DO NOTHING
+                RETURNING id;
+                """,
+                caller.identity, in_toks, out_toks, cache_read, cache_create,
+                session_id, turn_uuid,
+            )
+            if inserted is None:
+                # Duplicate turn_uuid — respect idempotency, do nothing else.
+                return Response(status_code=204)
+
+            await conn.execute(
+                """
+                UPDATE agents
+                   SET tokens_in_total  = tokens_in_total  + $2,
+                       tokens_out_total = tokens_out_total + $3,
+                       turns_total      = turns_total      + 1,
+                       last_usage_at    = datetime_now(),
+                       updated_at       = datetime_now()
+                 WHERE identity = $1;
+                """,
+                caller.identity, in_toks, out_toks,
+            )
+    return Response(status_code=204)
+
+
 # ───────────────────────── App builder ─────────────────────────
 
 
@@ -223,6 +295,7 @@ def build_app() -> Starlette:
     app = Starlette(
         routes=[
             Route("/health", http_health, methods=["GET"]),
+            Route("/agent_usage", http_agent_usage, methods=["POST"]),
             Mount("/", app=mcp_app),
         ],
         middleware=[

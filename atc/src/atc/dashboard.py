@@ -148,7 +148,8 @@ async def query_all(pool: asyncpg.Pool, user_filter: str = "") -> dict:
 
         agents = await _rows(conn, f"""
             SELECT identity, user_id, role, project, status, parent_identity,
-                   created_at, updated_at
+                   created_at, updated_at,
+                   tokens_in_total, tokens_out_total, turns_total, last_usage_at
               FROM agents
              WHERE TRUE {uf_filter}
              ORDER BY

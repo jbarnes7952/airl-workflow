@@ -416,7 +416,7 @@
       </div>
     </div>
     <div class="tbl-wrap">
-      <table><thead><tr><th>Identity</th><th>User</th><th>Role</th><th>Project</th><th>Status</th><th>Updated</th></tr></thead>
+      <table><thead><tr><th>Identity</th><th>User</th><th>Role</th><th>Project</th><th>Status</th><th>Updated</th><th title="Input tokens (total this agent)">Tok&nbsp;In</th><th title="Output tokens (total this agent)">Tok&nbsp;Out</th></tr></thead>
       <tbody id="agents-body"></tbody></table>
     </div>
   </div>
@@ -508,6 +508,14 @@ function reltime(ts) {
 function shortTs(ts) {
   if (!ts) return '&mdash;';
   return esc(ts.replace('T',' ').substring(0,16));
+}
+
+function fmtTokens(n) {
+  const v = Number(n) || 0;
+  if (!v) return '<span style="color:var(--muted)">&mdash;</span>';
+  if (v >= 1000000) return (v/1000000).toFixed(1)+'M';
+  if (v >= 1000)    return (v/1000).toFixed(1)+'k';
+  return String(v);
 }
 
 function badge(text, color) {
@@ -1025,8 +1033,10 @@ function renderAgents() {
     +'<td style="color:var(--accent)">'+esc(a.project||'&mdash;')+'</td>'
     +'<td>'+statusBadge(a.status)+'</td>'
     +'<td style="color:var(--muted)">'+reltime(a.updated_at)+'</td>'
+    +'<td style="text-align:right;font-variant-numeric:tabular-nums" title="turns='+esc(String(a.turns_total||0))+(a.last_usage_at?', last='+esc(a.last_usage_at):'')+'">'+fmtTokens(a.tokens_in_total)+'</td>'
+    +'<td style="text-align:right;font-variant-numeric:tabular-nums" title="turns='+esc(String(a.turns_total||0))+(a.last_usage_at?', last='+esc(a.last_usage_at):'')+'">'+fmtTokens(a.tokens_out_total)+'</td>'
     +'</tr>'
-  ).join('') || emptyRow(6,'No agents.');
+  ).join('') || emptyRow(8,'No agents.');
 }
 
 /* ── GitHub Issues ── */

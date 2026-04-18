@@ -39,6 +39,7 @@ a.out
 venv/
 __pycache__/
 *.pyc
+*.egg-info/
 
 # Git worktrees for workers
 .worktrees/
