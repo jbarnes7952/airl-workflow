@@ -55,11 +55,11 @@ async def _tree_impl(
     root_identity: str | None = None,
     active_only: bool = True,
 ) -> dict[str, Any]:
-    status_filter = (
-        "AND status IN ('active','blocked','silent','silent_parent')"
-        if active_only
-        else ""
-    )
+    if active_only:
+        seed_filter = "AND status IN ('active','blocked','silent','silent_parent')"
+        recur_filter = "AND a.status IN ('active','blocked','silent','silent_parent')"
+    else:
+        seed_filter = recur_filter = ""
     if root_identity:
         seed = "identity = $1"
         args: tuple[Any, ...] = (root_identity,)
@@ -73,20 +73,183 @@ async def _tree_impl(
                    status, parent_identity, heartbeat_at, capabilities,
                    created_at, updated_at, 0 AS depth
               FROM agents
-             WHERE {seed} {status_filter}
+             WHERE {seed} {seed_filter}
             UNION ALL
             SELECT a.identity, a.user_id, a.role, a.project, a.issue_ref, a.chunk_id,
                    a.status, a.parent_identity, a.heartbeat_at, a.capabilities,
                    a.created_at, a.updated_at, t.depth + 1
               FROM agents a
               JOIN tree t ON a.parent_identity = t.identity
-             WHERE TRUE {status_filter}
+             WHERE TRUE {recur_filter}
         )
         SELECT * FROM tree ORDER BY depth, parent_identity, identity
     """
     async with pool.acquire() as conn:
         rows = await conn.fetch(sql, *args)
     return {"agents": [dict(r) for r in rows], "count": len(rows)}
+
+
+async def _register_supervisor_impl(
+    pool: asyncpg.Pool,
+    caller_identity: str,
+    identity: str,
+    project: str,
+) -> dict[str, Any]:
+    """Core supervisor registration. UPSERT on identity so re-registering the
+    same identity (after unregister left it idle) flips it back to active.
+    The partial unique index `uq_active_supervisor_per_project` still rejects
+    a *different* active supervisor trying to own the same project.
+    """
+    if not identity.startswith("supervisor:"):
+        raise ValueError(f"identity must start with 'supervisor:', got {identity!r}")
+    async with pool.acquire() as conn:
+        try:
+            row = await conn.fetchrow(
+                """
+                INSERT INTO agents (identity, user_id, role, project, parent_identity,
+                                    status, heartbeat_at, created_at, updated_at)
+                VALUES ($1, 'default', 'supervisor', $2, $3,
+                        'active', datetime_now(), datetime_now(), datetime_now())
+                ON CONFLICT (identity) DO UPDATE SET
+                    project = EXCLUDED.project,
+                    parent_identity = EXCLUDED.parent_identity,
+                    status = 'active',
+                    heartbeat_at = datetime_now(),
+                    updated_at = datetime_now()
+                RETURNING identity, role, project, parent_identity, status, created_at;
+                """,
+                identity, project, caller_identity,
+            )
+        except asyncpg.UniqueViolationError as exc:
+            owner = await conn.fetchval(
+                "SELECT identity FROM agents "
+                "WHERE role='supervisor' AND project=$1 AND status='active' "
+                "AND identity != $2",
+                project, identity,
+            )
+            raise ValueError(
+                f"project {project!r} already has active supervisor {owner!r}",
+            ) from exc
+    return dict(row)
+
+
+async def _register_worker_impl(
+    pool: asyncpg.Pool,
+    caller_identity: str,
+    identity: str,
+    project: str,
+    issue_ref: str,
+    chunk_id: str = "0",
+) -> dict[str, Any]:
+    """Core worker registration. UPSERT on identity; the partial unique index
+    `uq_active_worker_per_chunk` still rejects a *different* active worker
+    trying to own the same (issue_ref, chunk_id).
+    """
+    if not identity.startswith("worker:"):
+        raise ValueError(f"identity must start with 'worker:', got {identity!r}")
+    async with pool.acquire() as conn:
+        sup_project = await conn.fetchval(
+            "SELECT project FROM agents WHERE identity = $1",
+            caller_identity,
+        )
+        if sup_project != project:
+            raise ValueError(
+                f"caller supervisor's project {sup_project!r} does not match "
+                f"requested project {project!r}",
+            )
+        try:
+            row = await conn.fetchrow(
+                """
+                INSERT INTO agents (identity, user_id, role, project, issue_ref, chunk_id,
+                                    parent_identity, status, heartbeat_at,
+                                    created_at, updated_at)
+                VALUES ($1, 'default', 'worker', $2, $3, $4, $5,
+                        'active', datetime_now(), datetime_now(), datetime_now())
+                ON CONFLICT (identity) DO UPDATE SET
+                    project = EXCLUDED.project,
+                    issue_ref = EXCLUDED.issue_ref,
+                    chunk_id = EXCLUDED.chunk_id,
+                    parent_identity = EXCLUDED.parent_identity,
+                    status = 'active',
+                    heartbeat_at = datetime_now(),
+                    updated_at = datetime_now()
+                RETURNING identity, role, project, issue_ref, chunk_id,
+                          parent_identity, status, created_at;
+                """,
+                identity, project, issue_ref, chunk_id, caller_identity,
+            )
+        except asyncpg.UniqueViolationError as exc:
+            owner = await conn.fetchval(
+                "SELECT identity FROM agents "
+                "WHERE role='worker' AND issue_ref=$1 AND chunk_id=$2 "
+                "AND status='active' AND identity != $3",
+                issue_ref, chunk_id, identity,
+            )
+            raise ValueError(
+                f"issue {issue_ref!r} chunk {chunk_id!r} already has active "
+                f"worker {owner!r}",
+            ) from exc
+    return dict(row)
+
+
+async def _register_researcher_impl(
+    pool: asyncpg.Pool,
+    caller_identity: str,
+    identity: str,
+) -> dict[str, Any]:
+    """Core researcher registration. UPSERT on identity; no per-project
+    uniqueness constraint for researchers."""
+    if not identity.startswith("researcher:"):
+        raise ValueError(f"identity must start with 'researcher:', got {identity!r}")
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            """
+            INSERT INTO agents (identity, user_id, role, parent_identity,
+                                status, heartbeat_at, created_at, updated_at)
+            VALUES ($1, 'default', 'researcher', $2,
+                    'active', datetime_now(), datetime_now(), datetime_now())
+            ON CONFLICT (identity) DO UPDATE SET
+                parent_identity = EXCLUDED.parent_identity,
+                status = 'active',
+                heartbeat_at = datetime_now(),
+                updated_at = datetime_now()
+            RETURNING identity, role, parent_identity, status, created_at;
+            """,
+            identity, caller_identity,
+        )
+    return dict(row)
+
+
+async def _register_test_enforcer_impl(
+    pool: asyncpg.Pool,
+    caller_identity: str,
+    identity: str,
+    worker_id: str,
+    issue_ref: str,
+) -> dict[str, Any]:
+    """Core test-enforcer registration. UPSERT on identity."""
+    if not identity.startswith("test-enforcer:"):
+        raise ValueError(
+            f"identity must start with 'test-enforcer:', got {identity!r}",
+        )
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            """
+            INSERT INTO agents (identity, user_id, role, issue_ref, parent_identity,
+                                status, heartbeat_at, created_at, updated_at)
+            VALUES ($1, 'default', 'test-enforcer', $2, $3,
+                    'active', datetime_now(), datetime_now(), datetime_now())
+            ON CONFLICT (identity) DO UPDATE SET
+                issue_ref = EXCLUDED.issue_ref,
+                parent_identity = EXCLUDED.parent_identity,
+                status = 'active',
+                heartbeat_at = datetime_now(),
+                updated_at = datetime_now()
+            RETURNING identity, role, issue_ref, parent_identity, status, created_at;
+            """,
+            identity, issue_ref, caller_identity,
+        )
+    return {**dict(row), "worker_id": worker_id}
 
 
 async def _unregister(
@@ -181,36 +344,16 @@ def register_tools(mcp: FastMCP, state: Any) -> None:
     async def register_supervisor(identity: str, project: str) -> dict[str, Any]:
         """Spawn a Supervisor registration under the calling Director.
 
-        Fails if another active Supervisor exists for this project (enforced
-        by `uq_active_supervisor_per_project`). Fails if caller isn't a
-        Director, or identity doesn't look like a supervisor identity.
+        UPSERTs on identity — re-registering the same identity (after
+        unregister left it idle) flips it back to active. Fails if a
+        *different* active Supervisor already exists for this project
+        (enforced by `uq_active_supervisor_per_project`). Fails if caller
+        isn't a Director, or identity doesn't look like a supervisor identity.
         """
         caller = require_caller(role="director")
-        if not identity.startswith("supervisor:"):
-            raise ValueError(f"identity must start with 'supervisor:', got {identity!r}")
-
-        async with state.pool.acquire() as conn:
-            try:
-                row = await conn.fetchrow(
-                    """
-                    INSERT INTO agents (identity, user_id, role, project, parent_identity,
-                                        status, heartbeat_at, created_at, updated_at)
-                    VALUES ($1, 'default', 'supervisor', $2, $3,
-                            'active', datetime_now(), datetime_now(), datetime_now())
-                    RETURNING identity, role, project, parent_identity, status, created_at;
-                    """,
-                    identity, project, caller.identity,
-                )
-            except asyncpg.UniqueViolationError as exc:
-                owner = await conn.fetchval(
-                    "SELECT identity FROM agents "
-                    "WHERE role='supervisor' AND project=$1 AND status='active'",
-                    project,
-                )
-                raise ValueError(
-                    f"project {project!r} already has active supervisor {owner!r}",
-                ) from exc
-        return dict(row)
+        return await _register_supervisor_impl(
+            state.pool, caller.identity, identity, project,
+        )
 
     @mcp.tool()
     async def register_worker(
@@ -221,66 +364,22 @@ def register_tools(mcp: FastMCP, state: Any) -> None:
     ) -> dict[str, Any]:
         """Spawn a Worker under the calling Supervisor.
 
-        Fails if another active Worker owns the same (issue_ref, chunk_id).
-        Caller's project must match the requested project.
+        UPSERTs on identity. Fails if a *different* active Worker owns the
+        same (issue_ref, chunk_id). Caller's project must match the
+        requested project.
         """
         caller = require_caller(role="supervisor")
-        if not identity.startswith("worker:"):
-            raise ValueError(f"identity must start with 'worker:', got {identity!r}")
-
-        async with state.pool.acquire() as conn:
-            sup_project = await conn.fetchval(
-                "SELECT project FROM agents WHERE identity = $1",
-                caller.identity,
-            )
-            if sup_project != project:
-                raise ValueError(
-                    f"caller supervisor's project {sup_project!r} does not match "
-                    f"requested project {project!r}",
-                )
-            try:
-                row = await conn.fetchrow(
-                    """
-                    INSERT INTO agents (identity, user_id, role, project, issue_ref, chunk_id,
-                                        parent_identity, status, heartbeat_at,
-                                        created_at, updated_at)
-                    VALUES ($1, 'default', 'worker', $2, $3, $4, $5,
-                            'active', datetime_now(), datetime_now(), datetime_now())
-                    RETURNING identity, role, project, issue_ref, chunk_id,
-                              parent_identity, status, created_at;
-                    """,
-                    identity, project, issue_ref, chunk_id, caller.identity,
-                )
-            except asyncpg.UniqueViolationError as exc:
-                owner = await conn.fetchval(
-                    "SELECT identity FROM agents "
-                    "WHERE role='worker' AND issue_ref=$1 AND chunk_id=$2 AND status='active'",
-                    issue_ref, chunk_id,
-                )
-                raise ValueError(
-                    f"issue {issue_ref!r} chunk {chunk_id!r} already has active "
-                    f"worker {owner!r}",
-                ) from exc
-        return dict(row)
+        return await _register_worker_impl(
+            state.pool, caller.identity, identity, project, issue_ref, chunk_id,
+        )
 
     @mcp.tool()
     async def register_researcher(identity: str) -> dict[str, Any]:
         """Spawn a Researcher under the calling Director. Ephemeral role."""
         caller = require_caller(role="director")
-        if not identity.startswith("researcher:"):
-            raise ValueError(f"identity must start with 'researcher:', got {identity!r}")
-        async with state.pool.acquire() as conn:
-            row = await conn.fetchrow(
-                """
-                INSERT INTO agents (identity, user_id, role, parent_identity,
-                                    status, heartbeat_at, created_at, updated_at)
-                VALUES ($1, 'default', 'researcher', $2,
-                        'active', datetime_now(), datetime_now(), datetime_now())
-                RETURNING identity, role, parent_identity, status, created_at;
-                """,
-                identity, caller.identity,
-            )
-        return dict(row)
+        return await _register_researcher_impl(
+            state.pool, caller.identity, identity,
+        )
 
     @mcp.tool()
     async def register_test_enforcer(
@@ -290,22 +389,9 @@ def register_tools(mcp: FastMCP, state: Any) -> None:
     ) -> dict[str, Any]:
         """Spawn a Test Enforcer under the calling Supervisor, linked to a Worker."""
         caller = require_caller(role="supervisor")
-        if not identity.startswith("test-enforcer:"):
-            raise ValueError(
-                f"identity must start with 'test-enforcer:', got {identity!r}",
-            )
-        async with state.pool.acquire() as conn:
-            row = await conn.fetchrow(
-                """
-                INSERT INTO agents (identity, user_id, role, issue_ref, parent_identity,
-                                    status, heartbeat_at, created_at, updated_at)
-                VALUES ($1, 'default', 'test-enforcer', $2, $3,
-                        'active', datetime_now(), datetime_now(), datetime_now())
-                RETURNING identity, role, issue_ref, parent_identity, status, created_at;
-                """,
-                identity, issue_ref, caller.identity,
-            )
-        return {**dict(row), "worker_id": worker_id}
+        return await _register_test_enforcer_impl(
+            state.pool, caller.identity, identity, worker_id, issue_ref,
+        )
 
     # ────────────────────────── heartbeat ──────────────────────────
 

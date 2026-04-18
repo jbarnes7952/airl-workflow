@@ -137,6 +137,7 @@
   .dot { width:8px; height:8px; border-radius:50%; display:inline-block; margin-right:5px; }
   .dot-green { background:var(--green); box-shadow:0 0 6px var(--green); }
   .dot-red   { background:var(--red);   box-shadow:0 0 6px var(--red); }
+  .dot-amber { background:var(--amber); box-shadow:0 0 6px var(--amber); }
   .dot-gray  { background:var(--muted); }
 
   /* ── COMMS log / Activity feed ── */
@@ -539,7 +540,8 @@ function mergeBadge(s) {
 }
 
 function agentDot(status) {
-  const cls = {active:'dot-green',blocked:'dot-red',idle:'dot-gray'};
+  const cls = {active:'dot-green',blocked:'dot-red',idle:'dot-gray',
+               silent:'dot-amber',silent_parent:'dot-amber'};
   return '<span class="dot '+(cls[status]||'dot-gray')+'"></span>';
 }
 
@@ -610,6 +612,7 @@ function renderDashboard() {
   // ── Active Sessions tree ──────────────────────────────────────────────────
   const activeAgents = DATA.agents.filter(a =>
     a.status === 'active' || a.status === 'blocked' ||
+    a.status === 'silent' || a.status === 'silent_parent' ||
     (a.role === 'director' && a.status === 'idle'));
   const activeWts    = DATA.worktrees.filter(w => w.status==='active'||w.status==='submitted');
   const seenWorkers  = new Set(activeAgents.map(a => a.identity));
