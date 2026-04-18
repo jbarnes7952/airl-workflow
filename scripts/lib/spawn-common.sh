@@ -85,3 +85,66 @@ EOF
 
 # Claude allowedTools string used by both launchers.
 ATC_CLAUDE_ALLOWED_TOOLS='Bash(*) Edit Read Write Glob Grep Agent mcp__atc__*'
+
+# Launches `claude` for a spawned subagent (Supervisor or Worker).
+#
+# Visibility:
+#   When the launcher is invoked from inside a tmux session ($TMUX set)
+#   AND tmux is on PATH, claude is started inside a new detached tmux
+#   window. The operator can attach with `tmux attach` and follow the
+#   subagent's work in real time. The window name encodes role + issue
+#   ref so multiple subagents are distinguishable.
+#
+#   When tmux isn't available (or the operator opts out by setting
+#   ATC_SPAWN_TMUX=0), claude is exec'd directly — same behavior as
+#   before this helper existed.
+#
+# Cleanup:
+#   The ephemeral MCP config dir lives under /tmp; this function moves
+#   the rm into the inner shell so it fires when claude exits, not when
+#   the outer launcher returns (which is immediate under tmux).
+#
+# Args: <window_label> <mcp_cfg_path> <prompt_file>
+atc_exec_claude() {
+    local window_label="$1"
+    local mcp_cfg="$2"
+    local prompt_file="$3"
+
+    local prompt_content
+    prompt_content="$(cat "$prompt_file")"
+
+    if [ "${ATC_SPAWN_TMUX:-1}" = "1" ] \
+        && [ -n "${TMUX:-}" ] \
+        && command -v tmux >/dev/null 2>&1; then
+
+        # Window name capped at 30 chars for tmux's status line.
+        local window_name="${window_label:0:30}"
+        local mcp_dir
+        mcp_dir="$(dirname "$mcp_cfg")"
+
+        # Inner script handles its own MCP-cfg cleanup so the outer
+        # launcher can detach (trap removed below).
+        local inner
+        inner="$(mktemp -t spawn-inner.XXXXXX.sh)"
+        cat >"$inner" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+trap 'rm -rf "$mcp_dir" "$inner"' EXIT INT TERM
+exec claude \\
+    --mcp-config "$mcp_cfg" \\
+    --allowedTools "$ATC_CLAUDE_ALLOWED_TOOLS" \\
+    -p "\$(cat "$prompt_file")"
+EOF
+        chmod +x "$inner"
+
+        # Detach the outer trap so it doesn't rm the MCP cfg before
+        # tmux's child has read it.
+        trap - EXIT INT TERM
+        exec tmux new-window -d -n "$window_name" "$inner"
+    fi
+
+    exec claude \
+        --mcp-config "$mcp_cfg" \
+        --allowedTools "$ATC_CLAUDE_ALLOWED_TOOLS" \
+        -p "$prompt_content"
+}

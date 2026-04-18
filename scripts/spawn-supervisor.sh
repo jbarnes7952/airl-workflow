@@ -51,9 +51,4 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-PROMPT_CONTENT="$(cat "$PROMPT_FILE")"
-
-exec claude \
-    --mcp-config "$MCP_CFG" \
-    --allowedTools "$ATC_CLAUDE_ALLOWED_TOOLS" \
-    -p "$PROMPT_CONTENT"
+atc_exec_claude "sup:${PROJECT}:${ISSUE_REF##*-}" "$MCP_CFG" "$PROMPT_FILE"
