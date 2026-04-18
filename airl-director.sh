@@ -1,10 +1,16 @@
 #!/usr/bin/env bash
 # =============================================================================
-# AIRL Director — Single-session workflow orchestrator
+# AIRL Director — Single-session workflow orchestrator (ephemeral MCP)
 # =============================================================================
 #
 # Launches one Claude Code session as the Director. Workers, Critics, and
 # Mergers are spawned as ephemeral subagents on demand.
+#
+# MCP config is generated per-session into a tmpdir and passed via
+# --mcp-config + --strict-mcp-config, so no user-scope `claude mcp add` is
+# required. The bearer token is sourced from:
+#   1. $ATC_DIRECTOR_TOKEN env var, OR
+#   2. ${AIRL_TOKENS_DIR:-$HOME/.config/airl/tokens}/director (mode 600)
 #
 # Usage:
 #   ./airl-director.sh          — init DB, launch Director
@@ -12,6 +18,7 @@
 #
 # Requirements:
 #   claude CLI installed and authenticated
+#   python3 on PATH (used by the MCP config emitter)
 # =============================================================================
 
 set -euo pipefail
@@ -28,12 +35,26 @@ case "${1:-}" in
     echo ""
     echo "The Director handles: spec intake, issue dispatch, code review,"
     echo "merge operations, and cross-repo dependency tracking."
+    echo ""
+    echo "Bearer token sources (first match wins):"
+    echo "  ATC_DIRECTOR_TOKEN env var"
+    echo "  \${AIRL_TOKENS_DIR:-\$HOME/.config/airl/tokens}/director"
     exit 0
     ;;
 esac
 
 # Resolve user identity
 export AIRL_USER="${AIRL_USER:-$(whoami)}"
+
+# Load atc_resolve_role_token and atc_write_mcp_config
+# shellcheck disable=SC1091
+source "$SCRIPT_DIR/scripts/lib/spawn-common.sh"
+
+# Resolve director bearer and write ephemeral MCP config. Fail fast if missing.
+DIRECTOR_TOKEN="$(atc_resolve_role_token director)"
+MCP_CFG="$(atc_write_mcp_config "$DIRECTOR_TOKEN" atc)"
+unset DIRECTOR_TOKEN
+MCP_CFG_DIR="$(dirname "$MCP_CFG")"
 
 # Initialize database if needed
 if [[ ! -f "$SCRIPT_DIR/db/workflow.db" ]]; then
@@ -45,6 +66,7 @@ echo "Launching AIRL Director..."
 echo "  Agent definition: agents/director.md"
 echo "  Database: db/workflow.db"
 echo "  User: $AIRL_USER"
+echo "  MCP config: $MCP_CFG (ephemeral)"
 echo ""
 
 # Surface any pre-claimed issue hint from the poll loop
@@ -67,15 +89,18 @@ bash "$SCRIPT_DIR/scripts/register-director.sh" "$DIRECTOR_ID"
 done) &
 HB_PID=$!
 
-# Cleanup on exit (crash or clean): kill heartbeat, mark director idle
+# Cleanup on exit (crash or clean): kill heartbeat, mark director idle, wipe MCP tmpdir.
 _director_cleanup() {
     kill "$HB_PID" 2>/dev/null || true
     bash "$SCRIPT_DIR/scripts/unregister-director.sh" "$DIRECTOR_ID" 2>/dev/null || true
+    rm -rf "$MCP_CFG_DIR"
 }
 trap _director_cleanup EXIT
 
 # Launch director (no exec so the EXIT trap fires when claude exits)
 claude --permission-mode auto \
-  --allowedTools "Bash(*) Edit Read Write Glob Grep Agent" \
+  --mcp-config "$MCP_CFG" \
+  --strict-mcp-config \
+  --allowedTools "$ATC_CLAUDE_ALLOWED_TOOLS" \
   --append-system-prompt-file "$SCRIPT_DIR/agents/director.md" \
   --name "director:workflow:${AIRL_USER}"
