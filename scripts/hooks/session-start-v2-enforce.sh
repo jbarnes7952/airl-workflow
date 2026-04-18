@@ -35,8 +35,19 @@ Required sequence (execute in order, in a single message where possible):
        checkouts=(relative dirs under ~/repos that appear in
                   ~/repos/AIRL/ECOSYSTEM.md, plus airl-workflow itself)
 
-  3. TeamCreate(team_name="${TEAM_NAME}")
-     → reuse this team for every dispatch this session.
+  3. Establish team "${TEAM_NAME}" — but ONLY call TeamCreate if you
+     are not already leading it. TeamCreate errors noisily when the
+     session already owns a team, which clutters the transcript.
+     Procedure:
+       a. Check if the current session already leads a team by reading
+          \$HOME/.claude/teams/. If \$HOME/.claude/teams/${TEAM_NAME}/config.json
+          exists AND no other team directory is newer, you are already
+          the lead of "${TEAM_NAME}" — skip TeamCreate entirely.
+       b. If a DIFFERENT team name is the most recent (stale from a
+          prior session or a /compact boundary), call TeamDelete first
+          to release it, then TeamCreate(team_name="${TEAM_NAME}").
+       c. Only if no team is current, call TeamCreate directly.
+     Reuse this one team for every dispatch this session.
      → Team naming rules:
          - Base is always "${TEAM_NAME}" (hostname-DIRECTOR_TAG).
          - Append a descriptive suffix only if truly needed
