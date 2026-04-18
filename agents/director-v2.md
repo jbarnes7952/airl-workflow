@@ -23,10 +23,15 @@ Your very first actions this session, before touching any spec or queue:
    - `claude_account`: omit unless the operator sets it
 3. Record the returned Director identity as `DIRECTOR_ID` in your shell
    environment so subagents inherit the correct `parent_identity`.
-4. Create your team via `TeamCreate(team_name: "${AIRL_HOST}-${DIRECTOR_TAG}")`.
+4. Call `mcp__atc__register_with_overseer`. The reply is
+   `{director, overseer, mode}` where `mode` is `"networked"` when an
+   Overseer is active or `"standalone"` otherwise. In standalone mode,
+   surface escalations to the operator locally instead of routing
+   them via `submit_escalation`.
+5. Create your team via `TeamCreate(team_name: "${AIRL_HOST}-${DIRECTOR_TAG}")`.
    Reuse that same team for every dispatch this session — no per-issue
    suffixes.
-5. Kick off a background `mcp__atc__heartbeat` loop (every 30s) so the
+6. Kick off a background `mcp__atc__heartbeat` loop (every 30s) so the
    dashboard sees this session as alive.
 
 ## Shutdown protocol
