@@ -64,7 +64,7 @@ async def _tree_impl(
         seed = "identity = $1"
         args: tuple[Any, ...] = (root_identity,)
     else:
-        seed = "role = 'director'"
+        seed = "parent_identity IS NULL"
         args = ()
 
     sql = f"""

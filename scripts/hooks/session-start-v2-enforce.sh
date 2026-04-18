@@ -35,7 +35,14 @@ Required sequence (execute in order, in a single message where possible):
        checkouts=(relative dirs under ~/repos that appear in
                   ~/repos/AIRL/ECOSYSTEM.md, plus airl-workflow itself)
 
-  3. Establish team "${TEAM_NAME}" — but ONLY call TeamCreate if you
+  3. mcp__atc__register_with_overseer
+     → writes parent_identity on your Director row so the hierarchy
+       (Overseer → Director → Supervisor → Worker) is represented in
+       the database, not inferred by the dashboard. Returns
+       {director, overseer, mode}. mode="standalone" is fine — it
+       means no Overseer is active; escalations get surfaced locally.
+
+  4. Establish team "${TEAM_NAME}" — but ONLY call TeamCreate if you
      are not already leading it. TeamCreate errors noisily when the
      session already owns a team, which clutters the transcript.
      Procedure:
@@ -55,7 +62,7 @@ Required sequence (execute in order, in a single message where possible):
          - The Supervisor's name= field carries the project context
            (e.g. supervisor-airmux), NOT the team name.
 
-  4. CronCreate(cron="* * * * *", recurring=true,
+  5. CronCreate(cron="* * * * *", recurring=true,
                 prompt="Call mcp__atc__heartbeat silently and do nothing else.")
      → keeps the director row active on the dashboard.
 

@@ -622,65 +622,50 @@ function renderDashboard() {
   if (!activeAgents.length && !orphanWts.length) {
     el.innerHTML = '<div class="empty">// NO ACTIVE SESSIONS //</div>';
   } else {
-    const directors   = activeAgents.filter(a => a.role === 'director');
-    const supervisors = activeAgents.filter(a => a.role === 'supervisor');
-    const workers     = activeAgents.filter(a => a.role === 'worker');
-    const others      = activeAgents.filter(a => !['director','supervisor','worker'].includes(a.role));
+    // Hierarchy is authoritative in the database — every row is placed by
+    // walking parent_identity. A row is a root iff its parent is null or
+    // points to an agent not in the active set.
+    const identitySet = new Set(activeAgents.map(a => a.identity));
+    const childrenOf  = new Map();
+    const roots       = [];
+    activeAgents.forEach(a => {
+      if (!a.parent_identity || !identitySet.has(a.parent_identity)) {
+        roots.push(a);
+      } else {
+        const list = childrenOf.get(a.parent_identity) || [];
+        list.push(a);
+        childrenOf.set(a.parent_identity, list);
+      }
+    });
 
-    // If no explicit director records, create a virtual one per user_id so the
-    // tree is always rooted — common before register-director.sh is called.
-    const allUsers = [...new Set(activeAgents.map(a => a.user_id))];
-    const dirNodes = directors.length > 0 ? directors :
-      allUsers.map(uid => ({
-        identity: 'director:workflow:'+uid+':01',
-        user_id: uid, role: 'director', status: 'virtual',
-        project: null, parent_identity: null, updated_at: null
-      }));
+    // Pre-registration fallback: if nothing real is at the top, synthesize a
+    // virtual director per user so any orphan supervisors/workers still render.
+    const hasRealRoot = roots.some(a => a.role === 'overseer' || a.role === 'director');
+    if (!hasRealRoot && activeAgents.length) {
+      [...new Set(activeAgents.map(a => a.user_id))].forEach(uid => {
+        roots.push({
+          identity: 'director:workflow:'+uid+':01',
+          user_id: uid, role: 'director', status: 'virtual',
+          project: null, parent_identity: null, updated_at: null,
+        });
+      });
+    }
+
+    const rolePriority = { overseer: 0, director: 1, supervisor: 2, worker: 3 };
+    const siblingSort = (a, b) =>
+      (rolePriority[a.role] ?? 99) - (rolePriority[b.role] ?? 99) ||
+      a.identity.localeCompare(b.identity);
+    roots.sort(siblingSort);
 
     function workerNode(w) {
       const wt = activeWts.find(t => t.worker_id === w.identity);
       return { w, wt };
     }
 
-    // Assign supervisors to their director; fall back to user_id match.
-    const tree = dirNodes.map(dir => {
-      const mySups = supervisors.filter(s =>
-        s.parent_identity === dir.identity ||
-        (!s.parent_identity && s.user_id === dir.user_id)
-      );
-      // Workers whose project matches a supervisor → under that supervisor.
-      // Workers with no matching supervisor → directly under the director.
-      const supProjects = new Set(mySups.map(s => s.project).filter(Boolean));
-      const supIdentities = new Set(mySups.map(s => s.identity));
-      // A worker belongs under a supervisor if:
-      //   1. parent_identity explicitly matches the supervisor, OR
-      //   2. parent_identity doesn't match ANY known supervisor (stale/canonical format)
-      //      AND project+user match — fallback for workers registered with old identity formats.
-      const workerClaimedBySup = new Set();
-      const supWorkerMap = mySups.map(sup => {
-        const ws = workers.filter(w => {
-          if (w.parent_identity === sup.identity) return true;
-          const parentMatchesAnySup = supIdentities.has(w.parent_identity);
-          return !parentMatchesAnySup && w.project === sup.project && w.user_id === sup.user_id;
-        });
-        ws.forEach(w => workerClaimedBySup.add(w.identity));
-        return { sup, workers: ws.map(workerNode) };
-      });
-      const directWorkers = workers.filter(w =>
-        w.user_id === dir.user_id &&
-        !workerClaimedBySup.has(w.identity) &&
-        !supProjects.has(w.project)
-      );
-      return {
-        dir,
-        sups: supWorkerMap,
-        directWorkers: directWorkers.map(workerNode)
-      };
-    });
-
     function renderAgentRow(a, prefix, idClass) {
       const dot = agentDot(a.status);
-      const roleTag = badge(a.role, a.role==='director'?'amber':a.role==='supervisor'?'blue':'purple');
+      const roleColor = {director:'amber', supervisor:'blue', overseer:'green'}[a.role] || 'purple';
+      const roleTag = badge(a.role, roleColor);
       const projTag = a.project ? '<span style="color:var(--accent);font-size:11px">'+esc(a.project)+'</span>' : '';
       const ts = a.updated_at ? '<span class="tree-meta">'+reltime(a.updated_at)+'</span>' : '';
       return '<div class="tree-row">'
@@ -711,31 +696,27 @@ function renderDashboard() {
         +'</div></div>';
     }
 
+    function idClassFor(a) {
+      if (a.status === 'virtual') return 'tree-id-virtual';
+      if (a.role === 'overseer' || a.role === 'director') return 'tree-id-director';
+      return 'tree-id-supervisor';
+    }
+
     let html = '<div class="session-tree">';
 
-    tree.forEach((node, di) => {
-      const dirLast = di === tree.length - 1;
-      const dirIdClass = node.dir.status === 'virtual' ? 'tree-id-virtual' : 'tree-id-director';
-      html += renderAgentRow(node.dir, '', dirIdClass);
+    function walk(a, depth, isLast) {
+      const prefix = depth === 0 ? '' :
+        '  '.repeat(depth) + (isLast ? '└─ ' : '├─ ');
+      if (a.role === 'worker') {
+        html += renderWorkerRow(workerNode(a), prefix);
+      } else {
+        html += renderAgentRow(a, prefix, idClassFor(a));
+      }
+      const kids = (childrenOf.get(a.identity) || []).slice().sort(siblingSort);
+      kids.forEach((kid, i) => walk(kid, depth + 1, i === kids.length - 1));
+    }
 
-      const allChildren = [...node.sups, ...node.directWorkers.map(dw => ({_dw: dw}))];
-      allChildren.forEach((child, ci) => {
-        const isLast = ci === allChildren.length - 1;
-        const supPrefix  = isLast ? '  └─ ' : '  ├─ ';
-        const leafPrefix = isLast ? '       └─ ' : '       ├─ ';
-
-        if (child._dw) {
-          html += renderWorkerRow(child._dw, supPrefix);
-        } else {
-          const { sup, workers: ws } = child;
-          html += renderAgentRow(sup, supPrefix, 'tree-id-supervisor');
-          ws.forEach((wn, wi) => {
-            const wLast = wi === ws.length - 1;
-            html += renderWorkerRow(wn, wLast ? leafPrefix : leafPrefix.replace('└','├'));
-          });
-        }
-      });
-    });
+    roots.forEach((root, i) => walk(root, 0, i === roots.length - 1));
 
     // Orphan worktrees — no agent record yet
     if (orphanWts.length) {

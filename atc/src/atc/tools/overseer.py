@@ -77,17 +77,27 @@ def register_tools(mcp: FastMCP, state: Any) -> None:
     async def register_with_overseer() -> dict[str, Any]:
         """Director-side handshake at startup.
 
-        Returns the active Overseer's identity (or `null` if none is up).
-        Directors use the null case to enter standalone mode — escalations
-        get prompted locally instead of being routed up.
+        Discovers the active Overseer and persists the relationship by
+        writing `parent_identity` on the Director's agents row. Returns
+        `{director, overseer, mode}` — `mode='standalone'` when no
+        Overseer is active. In standalone mode the Director's
+        parent_identity is cleared so a stale link from a prior Overseer
+        doesn't linger.
         """
         caller = require_caller(role="director")
         async with state.pool.acquire() as conn:
-            overseer_id = await conn.fetchval(
-                "SELECT identity FROM agents "
-                "WHERE role='overseer' AND status='active' "
-                "ORDER BY created_at DESC LIMIT 1",
-            )
+            async with conn.transaction():
+                overseer_id = await conn.fetchval(
+                    "SELECT identity FROM agents "
+                    "WHERE role='overseer' AND status='active' "
+                    "ORDER BY created_at DESC LIMIT 1",
+                )
+                await conn.execute(
+                    "UPDATE agents SET parent_identity = $1, "
+                    "                  updated_at      = datetime_now() "
+                    " WHERE identity = $2",
+                    overseer_id, caller.identity,
+                )
         return {
             "director": caller.identity,
             "overseer": overseer_id,
