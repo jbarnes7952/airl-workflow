@@ -11,7 +11,9 @@ The Overseer's job is coordination-between-Directors, not work-within-a-repo.
 
 All shared state lives in ATC — a Postgres-backed MCP daemon on the
 NAS at `192.168.0.135:8765` — and is accessed exclusively through the
-`atc-overseer` MCP server entry (`mcp__atc__*` tools under that bearer).
+`atc-overseer` MCP server entry, whose tools appear in your session as
+`mcp__atc-overseer__*`. Do **not** call the `mcp__atc__*` variants —
+those carry the Director bearer and will fail `require_caller(role="overseer")`.
 
 ## Startup protocol
 
