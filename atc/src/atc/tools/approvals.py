@@ -148,6 +148,96 @@ async def _find_worker_parent(
     )
 
 
+async def _merge_approved_impl(
+    pool: asyncpg.Pool,
+    caller_identity: str,
+    spec_id: str,
+    merge_commit_sha: str | None = None,
+) -> dict[str, Any]:
+    """Record a squash-merge for an approved spec. Extracted from the MCP tool
+    handler so DB-backed tests can exercise the SQL without standing up a
+    FastMCP + auth middleware harness."""
+    async with pool.acquire() as conn:
+        async with conn.transaction():
+            existing = await conn.fetchrow(
+                "SELECT merge_status, approver_signed_off, worker_id, "
+                "       worktree, issue_ref, project "
+                "FROM approval_specs WHERE spec_id = $1",
+                spec_id,
+            )
+            if existing is None:
+                raise ValueError(f"no approval_spec with id {spec_id!r}")
+            if existing["merge_status"] != "pending":
+                raise ValueError(
+                    f"cannot merge {spec_id!r}: merge_status is "
+                    f"{existing['merge_status']!r}, need 'pending'",
+                )
+            if existing["approver_signed_off"] != 1:
+                raise ValueError(
+                    f"cannot merge {spec_id!r}: approver has not signed off",
+                )
+
+            row = await conn.fetchrow(
+                f"""
+                UPDATE approval_specs
+                   SET merge_status = 'merged'
+                 WHERE spec_id = $1
+                RETURNING {_APPROVAL_COLUMNS};
+                """,
+                spec_id,
+            )
+
+            await conn.execute(
+                "UPDATE worktrees "
+                "   SET status = 'merged', updated_at = datetime_now() "
+                " WHERE name = $1",
+                existing["worktree"],
+            )
+
+            queue_row_closed = await conn.fetchval(
+                "UPDATE issue_queue "
+                "   SET status = 'completed', updated_at = datetime_now() "
+                " WHERE project = $1 AND issue_ref = $2 "
+                "   AND status IN ('queued', 'assigned') "
+                " RETURNING id",
+                existing["project"], existing["issue_ref"],
+            )
+
+            supervisor_identity = await _find_worker_parent(
+                conn, existing["worker_id"],
+            )
+            supervisor_notified = False
+            if supervisor_identity is not None:
+                await _emit_event(
+                    conn,
+                    from_identity=caller_identity,
+                    to_identity=supervisor_identity,
+                    event_type="merged",
+                    payload={
+                        "spec_id": spec_id,
+                        "merge_commit_sha": merge_commit_sha,
+                    },
+                )
+                supervisor_notified = True
+
+            await _audit(
+                conn, caller_identity, "merge_approved", spec_id,
+                {
+                    "merge_commit_sha": merge_commit_sha,
+                    "worktree": existing["worktree"],
+                    "supervisor_notified": supervisor_notified,
+                    "queue_row_closed": queue_row_closed,
+                },
+            )
+
+    return {
+        **dict(row),
+        "merge_commit_sha": merge_commit_sha,
+        "supervisor_notified": supervisor_notified,
+        "queue_row_closed": queue_row_closed,
+    }
+
+
 # ───────────────────────── register_tools ─────────────────────────
 
 
@@ -568,74 +658,9 @@ def register_tools(mcp: FastMCP, state: Any) -> None:
             "merge_approved: merger=%s spec=%s sha=%s",
             caller.identity, spec_id, merge_commit_sha,
         )
-
-        async with state.pool.acquire() as conn:
-            async with conn.transaction():
-                existing = await conn.fetchrow(
-                    "SELECT merge_status, approver_signed_off, worker_id, worktree "
-                    "FROM approval_specs WHERE spec_id = $1",
-                    spec_id,
-                )
-                if existing is None:
-                    raise ValueError(f"no approval_spec with id {spec_id!r}")
-                if existing["merge_status"] != "pending":
-                    raise ValueError(
-                        f"cannot merge {spec_id!r}: merge_status is "
-                        f"{existing['merge_status']!r}, need 'pending'",
-                    )
-                if existing["approver_signed_off"] != 1:
-                    raise ValueError(
-                        f"cannot merge {spec_id!r}: approver has not signed off",
-                    )
-
-                row = await conn.fetchrow(
-                    f"""
-                    UPDATE approval_specs
-                       SET merge_status = 'merged'
-                     WHERE spec_id = $1
-                    RETURNING {_APPROVAL_COLUMNS};
-                    """,
-                    spec_id,
-                )
-
-                await conn.execute(
-                    "UPDATE worktrees "
-                    "   SET status = 'merged', updated_at = datetime_now() "
-                    " WHERE name = $1",
-                    existing["worktree"],
-                )
-
-                supervisor_identity = await _find_worker_parent(
-                    conn, existing["worker_id"],
-                )
-                supervisor_notified = False
-                if supervisor_identity is not None:
-                    await _emit_event(
-                        conn,
-                        from_identity=caller.identity,
-                        to_identity=supervisor_identity,
-                        event_type="merged",
-                        payload={
-                            "spec_id": spec_id,
-                            "merge_commit_sha": merge_commit_sha,
-                        },
-                    )
-                    supervisor_notified = True
-
-                await _audit(
-                    conn, caller.identity, "merge_approved", spec_id,
-                    {
-                        "merge_commit_sha": merge_commit_sha,
-                        "worktree": existing["worktree"],
-                        "supervisor_notified": supervisor_notified,
-                    },
-                )
-
-        return {
-            **dict(row),
-            "merge_commit_sha": merge_commit_sha,
-            "supervisor_notified": supervisor_notified,
-        }
+        return await _merge_approved_impl(
+            state.pool, caller.identity, spec_id, merge_commit_sha,
+        )
 
     # ────────────────────────── record_merge_failure ──────────────────────────
 
