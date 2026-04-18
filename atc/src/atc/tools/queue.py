@@ -10,6 +10,13 @@ Tools:
         repos.yaml overrides the default when the caller hasn't specified one.
   claim_issue(issue_ref, worker_user_id?)
       — Supervisor flips a queued row to 'assigned'.
+  close_queue_row(issue_ref, project?, reason='manual',
+                  final_status='completed')
+      — Director marks a single queued/assigned row terminal, used for
+        rows orphaned by out-of-band merges.
+  reconcile_queue(issue_refs, project?, reason='commit_landed')
+      — Director bulk-closes a batch of stale rows; tolerant of
+        missing/terminal refs (they go in `skipped`, not a raise).
   query_queue(status='queued', project?, limit=100)
       — read the queue; status='all' drops the filter.
   query_supervisor_ownership(project)
@@ -32,6 +39,7 @@ container (bind-mounted from the host).
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
 from pathlib import Path
@@ -63,6 +71,143 @@ def _extract_user_from_identity(identity: str) -> str:
     """
     parts = identity.split(":")
     return parts[-2] if len(parts) >= 4 else "default"
+
+
+async def _close_queue_row_impl(
+    pool: asyncpg.Pool,
+    caller_identity: str,
+    issue_ref: str,
+    project: str | None = None,
+    reason: str = "manual",
+    final_status: str = "completed",
+) -> dict[str, Any]:
+    """Extracted so DB-backed tests can exercise the SQL + audit path
+    without needing a FastMCP + bearer-auth harness."""
+    if final_status not in ("completed", "cancelled"):
+        raise ValueError(
+            "final_status must be 'completed' or 'cancelled', "
+            f"got {final_status!r}",
+        )
+    # Two arg shapes: UPDATE needs final_status as $1 + filter args;
+    # SELECT disambiguation only needs the filter args (no final_status).
+    select_args: list[Any] = [issue_ref]
+    where = "issue_ref = $1"
+    if project is not None:
+        select_args.append(project)
+        where += f" AND project = ${len(select_args)}"
+    update_args: list[Any] = [final_status, issue_ref]
+    update_where = "issue_ref = $2"
+    if project is not None:
+        update_args.append(project)
+        update_where += f" AND project = ${len(update_args)}"
+
+    async with pool.acquire() as conn:
+        async with conn.transaction():
+            rows = await conn.fetch(
+                f"UPDATE issue_queue "
+                f"   SET status = $1, updated_at = datetime_now() "
+                f" WHERE {update_where} "
+                f"   AND status IN ('queued', 'assigned') "
+                f"RETURNING id, project, issue_ref, status",
+                *update_args,
+            )
+            if not rows:
+                existing = await conn.fetchrow(
+                    f"SELECT id, status FROM issue_queue WHERE {where} "
+                    f"LIMIT 1",
+                    *select_args,
+                )
+                if existing is None:
+                    raise ValueError(
+                        f"no queue row for issue_ref {issue_ref!r}",
+                    )
+                raise ValueError(
+                    f"issue {issue_ref!r} is not closable "
+                    f"(current status={existing['status']!r})",
+                )
+
+            await conn.execute(
+                "INSERT INTO audit_log (actor, action, target, detail, logged_at) "
+                "VALUES ($1, 'close_queue_row', $2, $3::jsonb, datetime_now())",
+                caller_identity, issue_ref,
+                json.dumps({
+                    "project": project,
+                    "reason": reason,
+                    "final_status": final_status,
+                    "closed_ids": [r["id"] for r in rows],
+                }),
+            )
+
+    return {
+        "closed": [dict(r) for r in rows],
+        "count": len(rows),
+        "reason": reason,
+    }
+
+
+async def _reconcile_queue_impl(
+    pool: asyncpg.Pool,
+    caller_identity: str,
+    issue_refs: list[str],
+    project: str | None = None,
+    reason: str = "commit_landed",
+) -> dict[str, Any]:
+    if not issue_refs:
+        return {"closed": [], "skipped": [], "count": 0, "reason": reason}
+
+    closed: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    async with pool.acquire() as conn:
+        async with conn.transaction():
+            for ref in issue_refs:
+                args: list[Any] = [ref]
+                where = "issue_ref = $1"
+                if project is not None:
+                    args.append(project)
+                    where += f" AND project = ${len(args)}"
+
+                row = await conn.fetchrow(
+                    f"UPDATE issue_queue "
+                    f"   SET status = 'completed', updated_at = datetime_now() "
+                    f" WHERE {where} "
+                    f"   AND status IN ('queued', 'assigned') "
+                    f"RETURNING id, project, issue_ref, status",
+                    *args,
+                )
+                if row is not None:
+                    closed.append(dict(row))
+                else:
+                    existing_status = await conn.fetchval(
+                        f"SELECT status FROM issue_queue WHERE {where} LIMIT 1",
+                        *args,
+                    )
+                    skipped.append({
+                        "issue_ref": ref,
+                        "reason": (
+                            "missing" if existing_status is None
+                            else f"already_{existing_status}"
+                        ),
+                    })
+
+            if closed:
+                await conn.execute(
+                    "INSERT INTO audit_log (actor, action, target, detail, logged_at) "
+                    "VALUES ($1, 'reconcile_queue', $2, $3::jsonb, datetime_now())",
+                    caller_identity, f"batch:{len(closed)}",
+                    json.dumps({
+                        "project": project,
+                        "reason": reason,
+                        "closed_refs": [r["issue_ref"] for r in closed],
+                        "skipped_refs": [s["issue_ref"] for s in skipped],
+                    }),
+                )
+
+    return {
+        "closed": closed,
+        "skipped": skipped,
+        "count": len(closed),
+        "reason": reason,
+    }
 
 
 class _ConfigCache:
@@ -393,6 +538,62 @@ def register_tools(mcp: FastMCP, state: Any) -> None:
                     f"(current status={existing_status!r})",
                 )
         return dict(row)
+
+    # ────────────────────────── close_queue_row ──────────────────────────
+
+    @mcp.tool()
+    async def close_queue_row(
+        issue_ref: str,
+        project: str | None = None,
+        reason: str = "manual",
+        final_status: str = "completed",
+    ) -> dict[str, Any]:
+        """Director marks a queued/assigned issue row as done.
+
+        Use this to reconcile queue rows whose commits already landed on
+        main (for example, where the Worker/Supervisor merged out-of-band
+        without going through `merge_approved`, which is the normal path
+        that closes the row). `final_status` may be 'completed' or
+        'cancelled'; 'completed' is the right choice when the work landed,
+        'cancelled' when the issue is being abandoned.
+
+        If `project` is omitted, matches by `issue_ref` alone — which is
+        unique-ish but not strictly unique across projects. Pass `project`
+        whenever you have it to avoid surprises.
+        """
+        caller = require_caller(role="director")
+        return await _close_queue_row_impl(
+            state.pool, caller.identity,
+            issue_ref=issue_ref, project=project,
+            reason=reason, final_status=final_status,
+        )
+
+    # ────────────────────────── reconcile_queue ──────────────────────────
+
+    @mcp.tool()
+    async def reconcile_queue(
+        issue_refs: list[str],
+        project: str | None = None,
+        reason: str = "commit_landed",
+    ) -> dict[str, Any]:
+        """Bulk-close stale queued/assigned rows. Director-only.
+
+        Designed for the reconciler flow: the caller (Director or an
+        operator tool) has already confirmed — by inspecting git log on
+        main — that each listed issue's commit has landed. We flip every
+        matching row to 'completed' atomically and return a per-ref
+        summary.
+
+        Refs that don't have a queue row, or whose row is already
+        terminal, are reported in the `skipped` list rather than raising —
+        this tool is meant to be tolerant so a batch run doesn't abort
+        on the first stale entry.
+        """
+        caller = require_caller(role="director")
+        return await _reconcile_queue_impl(
+            state.pool, caller.identity,
+            issue_refs=issue_refs, project=project, reason=reason,
+        )
 
     # ────────────────────────── queue query ──────────────────────────
 
