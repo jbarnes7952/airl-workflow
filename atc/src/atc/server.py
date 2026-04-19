@@ -13,12 +13,12 @@ import os
 from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator
 
+import json as _json
+
 import asyncpg
 import uvicorn
 from mcp.server.fastmcp import FastMCP
 from starlette.applications import Starlette
-from starlette.middleware import Middleware
-from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Mount, Route
@@ -28,7 +28,6 @@ from atc.auth import (
     TokenRecord,
     extract_bearer,
     load_tokens,
-    verify_token,
     verify_token_async,
 )
 from atc.context import caller_var
@@ -56,12 +55,17 @@ class AppState:
 state = AppState()
 
 
-class BearerAuthMiddleware(BaseHTTPMiddleware):
-    """Verify an `Authorization: Bearer <token>` header on every request.
+class BearerAuthMiddleware:
+    """Pure ASGI middleware — verify Bearer token without buffering responses.
+
+    BaseHTTPMiddleware wraps send() in a body-buffering shim that is
+    incompatible with SSE: when the long-lived SSE connection closes,
+    Starlette's shim asserts on the already-sent http.response.start message.
+    Pure ASGI middleware passes send/receive through unmodified, so SSE works.
 
     Paths in `bypass_paths` skip auth (e.g. `/health` for Docker probes).
-    On success, the resolved TokenRecord is attached to `request.state.caller`
-    so downstream tool handlers can authorize based on the caller's role.
+    The resolved TokenRecord is published to `caller_var` so tool handlers
+    can authorize without threading the HTTP request through their call chain.
     """
 
     def __init__(
@@ -72,29 +76,47 @@ class BearerAuthMiddleware(BaseHTTPMiddleware):
         bypass_paths: set[str],
         state: AppState,
     ):
-        super().__init__(app)
+        self.app = app
         self._tokens = tokens
         self._bypass = bypass_paths
         self._state = state
 
-    async def dispatch(self, request: Request, call_next):
-        if request.url.path in self._bypass:
-            return await call_next(request)
+    async def __call__(self, scope, receive, send):
+        if scope["type"] not in ("http", "websocket"):
+            await self.app(scope, receive, send)
+            return
+
+        path = scope.get("path", "")
+        if path in self._bypass:
+            await self.app(scope, receive, send)
+            return
+
+        headers = dict(scope.get("headers", []))
+        auth_bytes = headers.get(b"authorization") or headers.get(b"Authorization")
+        auth_header = auth_bytes.decode() if auth_bytes else None
 
         try:
-            bearer = extract_bearer(request.headers.get("authorization"))
+            bearer = extract_bearer(auth_header)
             caller = await verify_token_async(bearer, self._tokens, self._state.pool)
         except InvalidTokenError as exc:
-            remote = request.client.host if request.client else "?"
-            log.info("auth rejected from %s %s: %s", remote, request.url.path, exc)
-            return JSONResponse({"error": str(exc)}, status_code=401)
+            client = scope.get("client")
+            remote = client[0] if client else "?"
+            log.info("auth rejected from %s %s: %s", remote, path, exc)
+            body = _json.dumps({"error": str(exc)}).encode()
+            await send({
+                "type": "http.response.start",
+                "status": 401,
+                "headers": [
+                    (b"content-type", b"application/json"),
+                    (b"content-length", str(len(body)).encode()),
+                ],
+            })
+            await send({"type": "http.response.body", "body": body})
+            return
 
-        request.state.caller = caller
-        # Also publish to the contextvar so MCP tool handlers can read the
-        # caller identity/role without threading the HTTP request through.
         token = caller_var.set(caller)
         try:
-            return await call_next(request)
+            await self.app(scope, receive, send)
         finally:
             caller_var.reset(token)
 
@@ -310,23 +332,22 @@ def build_app() -> Starlette:
     # FastMCP exposes its SSE transport as a Starlette sub-app.
     mcp_app = mcp.sse_app()
 
-    app = Starlette(
+    inner = Starlette(
         routes=[
             Route("/health", http_health, methods=["GET"]),
             Route("/agent_usage", http_agent_usage, methods=["POST"]),
             Mount("/", app=mcp_app),
         ],
-        middleware=[
-            Middleware(
-                BearerAuthMiddleware,
-                tokens=state.tokens,
-                bypass_paths={"/health"},
-                state=state,
-            ),
-        ],
         lifespan=lifespan,
     )
-    return app
+    # Wrap with pure ASGI auth middleware (not BaseHTTPMiddleware) so that
+    # the SSE endpoint isn't broken by Starlette's response-buffering shim.
+    return BearerAuthMiddleware(
+        inner,
+        tokens=state.tokens,
+        bypass_paths={"/health"},
+        state=state,
+    )
 
 
 # ───────────────────────── Entrypoint ─────────────────────────
