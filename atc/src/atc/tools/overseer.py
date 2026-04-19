@@ -129,6 +129,58 @@ def register_tools(mcp: FastMCP, state: Any) -> None:
             )
         return dict(row)
 
+    # ──────────────────── force clean agent ────────────────────
+
+    @mcp.tool()
+    async def force_clean_agent(
+        identity: str,
+        worktree_status: str = "abandoned",
+    ) -> dict[str, Any]:
+        """Overseer force-sets any agent to idle, bypassing the parent-chain check.
+
+        Also sets all that agent's worktrees to `worktree_status`
+        (valid: 'merged' | 'abandoned'). Revokes ephemeral tokens and
+        audit-logs the action.
+
+        Use when a supervisor/worker row is stale (parent crashed/unregistered)
+        and normal unregister is blocked by the parent-chain permission check.
+        """
+        caller = require_caller(role="overseer")
+        if worktree_status not in ("merged", "abandoned"):
+            raise ValueError(
+                f"worktree_status must be 'merged' or 'abandoned', got {worktree_status!r}"
+            )
+        async with state.pool.acquire() as conn:
+            agent_row = await conn.fetchrow(
+                "UPDATE agents SET status='idle', updated_at=datetime_now() "
+                "WHERE identity=$1 RETURNING identity, role, status, updated_at;",
+                identity,
+            )
+            if agent_row is None:
+                raise ValueError(f"no agent with identity {identity!r}")
+            worktree_rows = await conn.fetch(
+                "UPDATE worktrees SET status=$2, updated_at=datetime_now() "
+                "WHERE worker_id=$1 AND status NOT IN ('merged','abandoned') "
+                "RETURNING name, status;",
+                identity, worktree_status,
+            )
+            await conn.execute(
+                "UPDATE ephemeral_tokens SET revoked_at=datetime_now() "
+                "WHERE identity=$1 AND revoked_at IS NULL;",
+                identity,
+            )
+            await conn.execute(
+                "INSERT INTO audit_log (actor, action, target, detail, logged_at) "
+                "VALUES ($1, 'force_clean_agent', $2, $3, datetime_now());",
+                caller.identity, identity,
+                f"worktree_status={worktree_status}, "
+                f"worktrees_updated={len(worktree_rows)}",
+            )
+        return {
+            "agent": dict(agent_row),
+            "worktrees_updated": [dict(r) for r in worktree_rows],
+        }
+
     # ──────────────────── escalation inbox ────────────────────
 
     @mcp.tool()
