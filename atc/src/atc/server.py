@@ -22,6 +22,7 @@ from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Mount, Route
+from starlette.types import ASGIApp
 
 from atc.auth import (
     InvalidTokenError,
@@ -119,6 +120,35 @@ class BearerAuthMiddleware:
             await self.app(scope, receive, send)
         finally:
             caller_var.reset(token)
+
+
+class ErrorSignalMiddleware:
+    """Pure ASGI middleware — catch unhandled exceptions and log them.
+
+    Unhandled exceptions are caught, logged with full context (path, exception
+    type, message), and then re-raised. This prevents silent failures and
+    provides observability for debugging.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] not in ("http", "websocket"):
+            await self.app(scope, receive, send)
+            return
+        try:
+            await self.app(scope, receive, send)
+        except Exception as exc:
+            path = scope.get("path", "unknown")
+            log.error(
+                "Unhandled exception on %s: %s: %s",
+                path,
+                type(exc).__name__,
+                str(exc)[:200],
+                exc_info=True,
+            )
+            raise
 
 
 # ─────────────────────────── MCP tools ───────────────────────────
@@ -342,12 +372,15 @@ def build_app() -> Starlette:
     )
     # Wrap with pure ASGI auth middleware (not BaseHTTPMiddleware) so that
     # the SSE endpoint isn't broken by Starlette's response-buffering shim.
-    return BearerAuthMiddleware(
+    app = BearerAuthMiddleware(
         inner,
         tokens=state.tokens,
         bypass_paths={"/health"},
         state=state,
     )
+    # Wrap with error-signal middleware (outermost) so all exceptions are caught.
+    app = ErrorSignalMiddleware(app)
+    return app
 
 
 # ───────────────────────── Entrypoint ─────────────────────────
