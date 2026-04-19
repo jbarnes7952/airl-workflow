@@ -36,6 +36,7 @@ from atc.db import create_pool
 from atc.tools import agents as tools_agents
 from atc.tools import approvals as tools_approvals
 from atc.tools import aux as tools_aux
+from atc.tools import deploy as tools_deploy
 from atc.tools import forge as tools_forge
 from atc.tools import overseer as tools_overseer
 from atc.tools import queue as tools_queue
@@ -152,6 +153,10 @@ tools_aux.register_tools(mcp, state)
 
 # Phase 10 tools: ephemeral token minting.
 tools_tokens.register_tools(mcp, state)
+
+# Deployer sidecar tools: request_deploy, query_deploys, deploy_claim,
+# deploy_complete, register_deployer, unregister_deployer.
+tools_deploy.register_tools(mcp, state)
 
 
 # ─────────────────── Liveness endpoint (no auth) ───────────────────
