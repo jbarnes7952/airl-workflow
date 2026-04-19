@@ -24,6 +24,7 @@ dev = [
 atc-server = "atc.server:main"
 atc-overseer = "atc.overseer:main"
 atc-dashboard = "atc.dashboard:main"
+atc-deployer = "atc.deployer:main"
 
 [build-system]
 requires = ["setuptools>=69", "wheel"]
