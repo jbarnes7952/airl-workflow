@@ -294,6 +294,14 @@
         <h3>&#x25B6; Active Sessions</h3>
         <div id="dash-active"></div>
       </div>
+      <div class="panel" style="margin-top:20px">
+        <h3>&#x1F4E6; Deploy Queue</h3>
+        <div class="tbl-wrap">
+          <table><thead><tr>
+            <th>ID</th><th>Status</th><th>Targets</th><th>Reason</th><th>Age</th>
+          </tr></thead><tbody id="dash-deploys-body"></tbody></table>
+        </div>
+      </div>
       <div class="panel" style="margin-top:20px"><h3>Recent Activity</h3><div id="dash-audit" class="activity activity-scroll"></div></div>
     </div>
     <div id="tab-repos" class="tab-content" style="display:none">
@@ -836,6 +844,25 @@ function renderDashboard() {
     ).join('');
   } else {
     specWrap.style.display = 'none';
+  }
+
+  // ── Deploy Queue (all values escaped via esc() before insertion) ──
+  const deployRows = DATA.deploys || [];
+  const deployBody = $('dash-deploys-body');
+  if (!deployRows.length) {
+    deployBody.innerHTML = emptyRow(5,'No recent deploys.');
+  } else {
+    deployBody.innerHTML = deployRows.map(d => {
+      const statusColor = {pending:'amber',running:'amber',completed:'green',failed:'red'}[d.status]||'gray';
+      const targets = (d.targets && Array.isArray(d.targets) ? d.targets.join(', ') : String(d.targets||''));
+      return '<tr class="'+(d.status==='failed'?'row-red':'')+'">'
+        +'<td><code style="font-size:11px">'+esc(String(d.id))+'</code></td>'
+        +'<td>'+badge(d.status||'unknown', statusColor)+'</td>'
+        +'<td style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(targets)+'</td>'
+        +'<td style="max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(d.reason||'&mdash;')+'</td>'
+        +'<td style="color:var(--muted)">'+reltime(d.created_at)+'</td>'
+        +'</tr>';
+    }).join('');
   }
 }
 

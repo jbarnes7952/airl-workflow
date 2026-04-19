@@ -194,6 +194,15 @@ async def query_all(pool: asyncpg.Pool, user_filter: str = "") -> dict:
                  created_at DESC
         """)
 
+        deploys = await _rows(conn, """
+            SELECT id, targets, reason, status, requested_by,
+                   claimed_by, claimed_at, completed_at, exit_code,
+                   created_at
+              FROM deploy_requests
+             ORDER BY id DESC
+             LIMIT 10
+        """)
+
         user_rows = await _rows(conn, """
             SELECT DISTINCT user_id FROM (
                 SELECT creator_id AS user_id FROM issue_queue WHERE creator_id IS NOT NULL
@@ -217,6 +226,7 @@ async def query_all(pool: asyncpg.Pool, user_filter: str = "") -> dict:
         "audit":           audit,
         "req_specs":       req_specs,
         "gh_issues":       gh_issues,
+        "deploys":         deploys,
         "current_user":    None,
     }
 
