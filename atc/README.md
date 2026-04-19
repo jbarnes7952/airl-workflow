@@ -27,6 +27,46 @@ PGHOST=127.0.0.1 PGPORT=5433 PGUSER=atc PGDATABASE=atc \
   PGPASSWORD=... ATC_TOKENS_FILE=./tokens.json atc-server
 ```
 
+## Deployer sidecar
+
+A companion container, `atc-deployer`, decouples deploys from any
+single MCP session so ATC rebuilds survive the SSE reconnect they
+force on the triggering Director.
+
+The deployer polls the `deploy_requests` table and, on each claimed
+row, runs `git fetch && git reset --hard origin/main` in the NAS-side
+checkout followed by `docker compose up -d --build <targets>`. It
+records `exit_code` and a tail of the combined output back into the
+row. Directors queue work via the MCP tools `mcp__atc__request_deploy`
+(manual) and `mcp__atc__query_deploys` (inspection).
+
+**Auto-trigger:** `mcp__atc__merge_approved` inserts a deploy row
+automatically whenever the merged diff touches `atc/**` or `deploy/**`,
+with `reason="auto: <issue_ref> <short_sha>"`. Identical pending
+targets dedup to one row, so a burst of back-to-back merges produces
+one deploy, not many.
+
+See `agents/deployer.md` for the role spec and
+`docs/specs/2026-04-18-deployer-sidecar.md` for the full design,
+failure-mode analysis, and self-rebuild semantics.
+
+### One-time NAS setup
+
+The deployer is added to an already-running ATC installation in five
+steps (full command list in the spec):
+
+1. Mint the deployer bearer via `add-user.sh --role deployer nas 01`.
+2. Pull the latest airl-workflow on the NAS and apply the
+   `010_deploy_requests.sql` schema migration.
+3. Append `ATC_BEARER_TOKEN=<minted-token>` to
+   `/volume1/docker/atc/env/atc.env`.
+4. Bring up the sidecar:
+   `docker compose -f deploy/docker-compose.yml up -d --build atc-deployer`.
+5. Verify with `docker logs atc-deployer | tail -20`.
+
+After that, Directors never SSH to the NAS for rebuilds; the sidecar
+owns that path.
+
 ## Deploy on Synology (DSM 7, DS918+)
 
 The ATC daemon runs as a Docker container on the NAS via Synology

@@ -69,3 +69,32 @@ services:
     command: ["atc-dashboard"]
     depends_on:
       - atc
+
+  # Deployer sidecar — polls deploy_requests and carries out rebuilds.
+  # Decouples deploys from any single MCP session: ATC rebuilds survive
+  # the MCP reconnect that a rebuild forces on the triggering Director.
+  # Mounts the NAS-side airl-workflow checkout (read/write — deployer
+  # owns it) and the host docker socket so it can run compose commands.
+  # See docs/specs/2026-04-18-deployer-sidecar.md for full design.
+  atc-deployer:
+    image: atc:0.1.0
+    container_name: atc-deployer
+    restart: unless-stopped
+    network_mode: host
+    user: "10000:10000"
+    env_file:
+      - /volume1/docker/atc/env/atc.env
+    volumes:
+      - /volume1/docker/atc/config/forges.yaml:/etc/atc/forges.yaml:ro
+      - /volume1/docker/atc/config/repos.yaml:/etc/atc/repos.yaml:ro
+      - /volume1/docker/atc/config/tokens.json:/etc/atc/tokens.json:ro
+      - /volume1/docker/atc/logs:/var/log/atc
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /volume1/docker/airl-workflow:/srv/airl-workflow
+    environment:
+      ATC_DEPLOYER_CHECKOUT: /srv/airl-workflow
+      ATC_DEPLOYER_COMPOSE_FILE: /srv/airl-workflow/deploy/docker-compose.yml
+      ATC_DEPLOYER_POLL_INTERVAL: "5"
+    command: ["atc-deployer"]
+    depends_on:
+      - atc

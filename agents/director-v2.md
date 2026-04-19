@@ -145,6 +145,33 @@ When `director.md` names a shell script, substitute the MCP tool from
 the table above. Ignore anything about SQLite files, local polling, or
 heartbeat daemons — those are v1 artifacts.
 
+## Deploying ATC changes
+
+You **never** SSH to the NAS to rebuild ATC. Deploys flow through the
+`atc-deployer` sidecar via the `deploy_requests` queue.
+
+- **Auto-deploy on merge:** `mcp__atc__merge_approved` inspects the
+  diff and, when any file under `atc/**` or `deploy/**` changed,
+  automatically inserts a `deploy_requests` row for
+  `[atc, atc-overseer, atc-dashboard, atc-deployer]`. You do not
+  need to call anything — the Merger path handles it.
+- **Manual rebuild:** if you need to force a rebuild without a
+  triggering merge (e.g. infra drift, env change on the NAS), call
+  `mcp__atc__request_deploy`. Defaults are sensible; pass `targets`
+  only if you want a subset. Dedup is built in: identical pending
+  targets collapse to one row.
+- **Observe:** `mcp__atc__query_deploys(status="all", limit=20)`
+  lists deploy rows newest-first with claim time, completion time,
+  exit code, and a tail of the log.
+
+Expect an MCP reconnect when a deploy touches `atc/**` — the
+triggering Claude session loses its SSE connection when the `atc`
+container restarts. The deploy itself survives independently; you
+simply reconnect and call `query_deploys` to confirm the outcome.
+
+See `agents/deployer.md` for the role definition and
+`docs/specs/2026-04-18-deployer-sidecar.md` for the full design.
+
 ## Hard don'ts
 
 - Do **not** read or write `db/workflow.db`.
@@ -159,3 +186,6 @@ heartbeat daemons — those are v1 artifacts.
   (see "Spawning a Supervisor" above).
 - Do **not** bump major versions without explicit operator approval
   (1.x implies release-ready; stay on 0.x.y).
+- Do **not** SSH to the NAS to `docker compose up -d --build` ATC
+  containers. Call `mcp__atc__request_deploy` or let `merge_approved`
+  auto-trigger it. The deployer sidecar owns the rebuild path.
