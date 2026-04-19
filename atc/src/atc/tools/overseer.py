@@ -104,6 +104,31 @@ def register_tools(mcp: FastMCP, state: Any) -> None:
             "mode": "networked" if overseer_id else "standalone",
         }
 
+    # ──────────────────── adopt director ────────────────────
+
+    @mcp.tool()
+    async def adopt_director(identity: str) -> dict[str, Any]:
+        """Overseer retroactively sets parent_identity on a Director row.
+
+        Use when a Director registered before the Overseer was active
+        and therefore has a null parent_identity. Safe to call multiple
+        times — idempotent on the same identity.
+        """
+        caller = require_caller(role="overseer")
+        async with state.pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "UPDATE agents "
+                "   SET parent_identity = $1, updated_at = datetime_now() "
+                " WHERE identity = $2 AND role = 'director' "
+                "RETURNING identity, role, parent_identity, status",
+                caller.identity, identity,
+            )
+        if row is None:
+            raise ValueError(
+                f"no director with identity {identity!r}",
+            )
+        return dict(row)
+
     # ──────────────────── escalation inbox ────────────────────
 
     @mcp.tool()

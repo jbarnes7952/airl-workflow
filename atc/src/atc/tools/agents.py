@@ -86,7 +86,17 @@ async def _tree_impl(
     """
     async with pool.acquire() as conn:
         rows = await conn.fetch(sql, *args)
-    return {"agents": [dict(r) for r in rows], "count": len(rows)}
+    _ROLES_REQUIRING_PARENT = frozenset(
+        {"supervisor", "worker", "researcher", "critic", "test-enforcer"}
+    )
+    agents = []
+    for r in rows:
+        d = dict(r)
+        d["orphan"] = (
+            d["role"] in _ROLES_REQUIRING_PARENT and d["parent_identity"] is None
+        )
+        agents.append(d)
+    return {"agents": agents, "count": len(agents)}
 
 
 async def _register_supervisor_impl(
