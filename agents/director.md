@@ -209,45 +209,72 @@ UPDATE issue_queue SET arch_constraint='x86_64' WHERE issue_ref='issue-NNN';
 
 Issues with `arch_constraint` are only picked up by directors running on the matching arch. Issues with no constraint are claimed by any arch.
 
-### Background Polling (Multi-Director)
+### Steady-State Loop
 
-To enable automatic pickup without restarting the director session, run the
-poll loop in a separate terminal on the idle machine:
+After startup pickup and between Supervisor dispatches, run this loop:
 
-    bash scripts/director-poll.sh &
+**Step 1 — Poll broadcasts** (check for Overseer signals):
+```
+mcp__atc__fetch_broadcasts()
+```
+Handle each message by `message_type`:
+| Type | Action |
+|------|--------|
+| `pause` | Stop claiming new issues. Surface to operator. Wait for `resume`. |
+| `resume` | Re-enter dispatch loop. |
+| `merge_freeze` | Block all merges. Surface payload to operator. |
+| `shutdown` | Unregister cleanly (`mcp__atc__unregister_director`) and exit. |
+| `info` | Print `payload.msg` to the operator as a chat message. Acknowledge. |
+| *(other)* | Acknowledge and continue. |
 
-The poll loop checks for queued work every 60 seconds (configurable via
-`POLL_INTERVAL`). When it claims an issue, it automatically starts a fresh
-director session for that issue.
+Track the last-seen broadcast cursor implicitly — `fetch_broadcasts` advances the cursor automatically, so only new messages appear each call.
 
-For a single manual check (useful for testing):
+**Step 2 — Detect stale assigned rows:**
+```
+mcp__atc__query_queue(status="assigned")
+mcp__atc__query_tree(active_only=True)
+```
+For any `assigned` row whose `assigned_to` supervisor identity does NOT appear as `active` in `query_tree`, reset it:
+```
+mcp__atc__close_queue_row(issue_ref=<ref>, reason="stale assignment — supervisor no longer active")
+mcp__atc__dispatch_issue(project=<project>, issue_ref=<ref>, title=<title>)
+```
+This handles the case where a Supervisor crashed or was unregistered without closing its queue row.
 
-    bash scripts/director-poll.sh --once
-
-The poll loop is arch-aware — it will only claim issues that match the
-current machine's architecture (or issues with no arch constraint).
+**Step 3 — Claim new work** (if supervisor slots are free):
+```
+mcp__atc__claim_issue(issue_ref=<next-queued>)
+```
+Then spawn a Supervisor for the claimed issue.
 
 ### Supervisor Dispatch
 
 Group issues by repo. For each repo with dispatched issues, spawn one Supervisor. The session team was created at startup — reuse it.
 
-**Step 1: Spawn the Supervisor as a team member** (team already exists from startup):
+**Step 1** — Register the Supervisor row:
 ```
-Agent(
-  team_name: "$(hostname -s)-${DIRECTOR_TAG}",  # session team from startup
-  name: "supervisor-<project>",
-  model: "sonnet",
-  run_in_background: true,
-  mode: "auto",
-  prompt: "<project, repo path, merge authority, list of issues, build instructions>"
+mcp__atc__register_supervisor(identity="supervisor:<project>:<user>:01", project="<project>")
+```
+
+**Step 2** — Mint a child token scoped to supervisor role:
+```
+mcp__atc__mint_child_token(
+  parent_identity=DIRECTOR_ID,
+  target_identity="supervisor:<project>:<user>:01",
+  target_role="supervisor",
+  ttl_seconds=14400
 )
 ```
 
-**Step 2: Register the Supervisor in the workflow DB (MANDATORY):**
+**Step 3** — Launch via `scripts/spawn-supervisor.sh` (token passed via env, never argv):
 ```bash
-bash scripts/register-supervisor.sh supervisor-<project> "$DIRECTOR_ID" <Project>
+ATC_CHILD_TOKEN=<minted-token> \
+DIRECTOR_ID=$DIRECTOR_ID \
+bash scripts/spawn-supervisor.sh \
+    "supervisor:<project>:<user>:01" \
+    "<project>" "<issue_ref>" /path/to/prompt.md
 ```
-This must happen immediately after `Agent()` returns. The dashboard reads the `agents` table — if this step is skipped, the Supervisor is invisible to the dashboard. The PostToolUse hook (`post-agent-spawn.sh`) also does this automatically as a safety net, but the explicit call is required for the `parent_identity` link to be set correctly with the current `DIRECTOR_ID`.
+Use `run_in_background=true` on the Bash call so the Director isn't blocked.
 
 The Supervisor prompt must include:
 - Project name and repo path
