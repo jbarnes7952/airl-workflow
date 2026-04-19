@@ -45,17 +45,19 @@ def _docker(cmd_args: list[str]) -> tuple[int, str]:
 def _git_sync() -> tuple[int, str]:
     """Clone or pull from Gitea into BUILD_PATH. Returns (exit_code, output)."""
     import shutil
+    # Disable terminal credential prompting — container has no TTY.
+    git_env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
     git_dir = os.path.join(BUILD_PATH, ".git")
     if os.path.isdir(git_dir):
         result = subprocess.run(
             ["git", "-C", BUILD_PATH, "pull", "--ff-only"],
-            capture_output=True, text=True, timeout=120,
+            capture_output=True, text=True, timeout=120, env=git_env,
         )
     else:
         shutil.rmtree(BUILD_PATH, ignore_errors=True)
         result = subprocess.run(
             ["git", "clone", "--depth=1", GITEA_URL, BUILD_PATH],
-            capture_output=True, text=True, timeout=120,
+            capture_output=True, text=True, timeout=120, env=git_env,
         )
     return result.returncode, (result.stdout + result.stderr).strip()
 
