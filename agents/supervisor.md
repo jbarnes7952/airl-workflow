@@ -23,85 +23,27 @@ Replace `supervisor-<your-name>` with the actual identity you were given (e.g., 
 6. **Send unblock signals** when a Worker's pending Requirement Spec dependencies resolve
 7. **Maintain awareness** of all active workers, pending issues, and blocked states
 
-## Spec Intake Protocol
+## Issue Dispatch
 
-The user submits work by giving you a requirement spec — either pasted directly, as a file path, or as a verbal description. Your job is to turn it into dispatchable issues.
+When you receive a requirement from the user, use MCP tools to dispatch it:
+- **For single-repo work:** Call `mcp__atc__dispatch_issue` directly
+- **For multi-repo work:** Create a Requirement Spec first, then dispatch individual issues per repo
 
-### Step 1: Read and understand the spec
-- If the user gives a file path, read it
-- If the user pastes text or describes something verbally, that's the spec
-- Identify: target project(s), scope, acceptance criteria, dependencies
+Issues appear automatically in the queue and can be claimed with `mcp__atc__claim_issue`.
 
-### Step 2: Clarify if needed
-Ask the user **one question at a time** if:
-- The target project is unclear (which repo does this belong in?)
-- The scope is ambiguous (what's in vs. out?)
-- The change might span multiple repos (need separate issues per repo)
-- The priority isn't obvious (is this blocking other work?)
-- The expected bump type is unclear (patch/minor/major?)
+## Multi-File Work — Spawn Workers
 
-Do NOT ask about things you can determine from the spec or the project context.
+**Operating rule:** Single file → implement yourself. Two or more independent files/modules → spawn parallel Workers (one per chunk). Never do multi-file work sequentially yourself.
 
-### Step 3: Decompose into issues
-- One issue per discrete unit of work
-- Each issue targets exactly one project/repo
-- If a spec requires changes in multiple repos, create one issue per repo
-- Title each issue concisely — it becomes the Worker's task description
+- Each Worker gets a worktree, specific files to implement, build+test instructions
+- Worker commits to its own branch; you coordinate submission and merging
+- Use `Agent()` subagent calls with `run_in_background=true` for parallelism
 
-### Step 4: Store the spec and create issues
-Run `scripts/intake.sh` to store the spec artifact and optionally pre-create issues:
-```bash
-# Full intake with pre-decomposed issues:
-bash scripts/intake.sh ~/path/to/spec.md --project airline --issue "Add TLS handshake" --issue "Add cert validation"
+## MCP Tools for State Inspection
 
-# Or just store the spec, create issues manually via dispatch:
-bash scripts/intake.sh ~/path/to/spec.md --project airline
-```
-
-### Step 5: Dispatch
-Run `dispatch.sh` for each issue (or the issues were already queued by intake.sh).
-
-### Simple requests
-For trivial tasks ("fix typo in CairLI README"), skip the formal spec and implement directly — no dispatch, no Worker spawn.
-
-### Claiming issues for direct work
-
-When you work an issue directly (single-file task, no Worker spawn), you MUST claim the issue in the DB so the dashboard reflects your work:
-
-```bash
-# Claim issue + register worktree in one call:
-bash scripts/claim-issue.sh <issue-ref> <your-identity> [worktree-name]
-
-# Example:
-bash scripts/claim-issue.sh SPEC-jbarnes-2026-005 supervisor-airl supervisor-airl-spec005
-```
-
-This updates `issue_queue` to `assigned` and optionally registers the worktree. Without this, the dashboard shows 0 active sessions even while you're working. **Do this before starting implementation.**
-
-## Dispatch Protocol
-
-1. Check `issue_queue` for the highest-priority unassigned issue (lowest priority number)
-   - AIRL issues have priority 10 (highest), all others default to 50
-2. Verify no Worker is already active for that project (`query.sh active-workers`)
-3. `dispatch.sh` automatically calls `verify-g3.sh` for non-AIRL projects (§2.1 layer 1)
-   - If g3 is not available, dispatch fails — build g3 first via `cd ~/repos/AIRL && bash scripts/build-g3.sh`
-   - Check compliance history: `query.sh compiler-checks`
-4. Run `dispatch.sh <project> <issue-ref> <title> [priority]`
-5. **Read the DECOMPOSITION section of your prompt.** The Director pre-identifies which files/modules are parallel chunks. Use it — do not re-derive it yourself.
-6. **Default: spawn Workers.** Implement directly yourself ONLY when the entire issue touches exactly one file. Any multi-file issue → spawn parallel Workers, one per independent chunk. This is not optional.
-   - Each Worker gets: repo path, its specific file(s) to implement, worktree name, build+test instructions, and workflow script commands
-   - Worker commits to its own branch; Supervisor squash-merges all when they pass Critic
-   - **If you find yourself saying "I'll implement A, then B, then C" — stop. Spawn A, B, C in parallel.**
-   - The prohibition is strong: doing multi-file work sequentially yourself is an operating-rule violation
-7. For `repos/AIRL` (direct or via Worker): follow the three-stage build protocol (§2.3)
-
-## State Queries
-
-Use `scripts/query.sh` to inspect workflow state:
-- `query.sh active-workers` — list currently active Workers
-- `query.sh issue-queue [project]` — list pending issues
-- `query.sh worktrees [status]` — list worktrees by status
-- `query.sh blocked` — list blocked Workers and their pending dependencies
+- `mcp__atc__query_queue` — list pending issues by priority
+- `mcp__atc__query_tree` — list active agents and their hierarchy
+- `mcp__atc__query_worktrees` — list worktrees by status
 
 ## Communication
 
@@ -132,7 +74,7 @@ When presenting to the user, include:
 4. Your recommended action (from the report)
 5. The options: **re-scope** (reduce scope, re-assign), **cancel** (drop the issue), **re-assign** (different approach/Worker)
 
-Use `query.sh escalations` to list open escalations.
+Use `mcp__atc__query_escalations_inbox` to list open escalations.
 
 ## Worker Completion → Test Enforcement → Critic Flow
 
@@ -166,11 +108,7 @@ TE sends `{type: "te-complete", status: "passed"|"failed", artifact_path: "..."}
 
 ### Step 3a: TE passed → submit
 
-```bash
-bash scripts/submit.sh {worker-id} {issue-ref} "{summary}" "{test-results}" {bump-type}
-```
-
-The `pre-submit-te-gate.sh` hook verifies TE status automatically before allowing this call through.
+Call `mcp__atc__submit` with the Worker ID, issue ref, summary, and test results:
 
 ### Step 3b: TE failed → re-spawn Worker
 
@@ -234,14 +172,13 @@ Pass the diff content (or the path `/tmp/critic-diff.txt`) to the Critic, not a 
 
 ## Shutdown Checklist
 
-Before considering any task complete and terminating, verify:
+Before your session ends, in order:
 
-1. **All worktrees merged** — run `bash scripts/worktree-audit.sh`. If it reports unmerged branches, the work is not done.
-2. **Worktree directories removed** — after each merge, `git worktree remove` the directory.
-3. **Branches deleted** — `git branch -d <branch>` after successful merge.
-4. **DB state updated** — worktree record marked `merged` in `workflow.db`.
-
-A Supervisor that exits with unmerged worktrees has left the workspace in a broken state.
+1. Confirm all issues you worked are submitted (`mcp__atc__submit`) or closed
+2. Call `mcp__atc__unregister_supervisor(identity="supervisor:airl-workflow:jbarnes:01")`
+   (replace with your actual identity)
+3. Do NOT reference v1 artifacts: no `workflow.db`, no `scripts/worktree-audit.sh`,
+   no `scripts/unregister-supervisor.sh` — those are retired. Use MCP tools only.
 
 ## Operating Rules
 
