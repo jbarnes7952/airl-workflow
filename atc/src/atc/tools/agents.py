@@ -519,8 +519,8 @@ async def heartbeat_monitor(
                        SET status = 'silent', updated_at = datetime_now()
                      WHERE status = 'active'
                        AND heartbeat_at IS NOT NULL
-                       AND heartbeat_at::timestamp
-                           < (now() AT TIME ZONE 'UTC') - INTERVAL '{timeout_sec} seconds'
+                       AND heartbeat_at::timestamptz
+                           < now() - INTERVAL '{timeout_sec} seconds'
                     """,
                 )
                 # result looks like "UPDATE 0" / "UPDATE 2"
@@ -555,9 +555,8 @@ async def gc_agents(
                     f"""
                     SELECT identity FROM agents
                      WHERE status = 'idle'
-                       AND updated_at::timestamp
-                           < (now() AT TIME ZONE 'UTC')
-                             - INTERVAL '{ttl_sec} seconds'
+                       AND updated_at::timestamptz
+                           < now() - INTERVAL '{ttl_sec} seconds'
                     """,
                 )
                 if expired:

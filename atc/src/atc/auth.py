@@ -116,7 +116,7 @@ async def verify_token_async(
 async def _expires_in_future(pool, token: str) -> bool:
     async with pool.acquire() as conn:
         r = await conn.fetchval(
-            "SELECT expires_at > to_char(now() AT TIME ZONE 'UTC', "
+            "SELECT expires_at > to_char(now(), "
             "'YYYY-MM-DD HH24:MI:SS') "
             "FROM ephemeral_tokens WHERE token = $1",
             token,
