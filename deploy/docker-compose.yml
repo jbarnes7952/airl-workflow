@@ -95,6 +95,7 @@ services:
       ATC_DEPLOYER_CHECKOUT: /srv/airl-workflow
       ATC_DEPLOYER_COMPOSE_FILE: /srv/airl-workflow/deploy/docker-compose.yml
       ATC_DEPLOYER_POLL_INTERVAL: "5"
+      GIT_TERMINAL_PROMPT: "0"
     command: ["atc-deployer"]
     depends_on:
       - atc
