@@ -51,4 +51,7 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
+# Capture the Director's pane ID before we split so new Supervisor panes
+# always target the Director's pane (not the most-recently-active pane).
+export ATC_DIRECTOR_PANE="${TMUX_PANE:-}"
 atc_exec_claude "sup:${PROJECT}:${ISSUE_REF##*-}" "$MCP_CFG" "$PROMPT_FILE"

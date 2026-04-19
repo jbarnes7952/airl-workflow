@@ -163,7 +163,7 @@ EOF
         # split-window -h  : horizontal split (new pane to the RIGHT
         #                    of the current one, side-by-side)
         # split-window -p 30: new pane gets 30% of the width
-        exec tmux split-window -d -h -p 30 "$inner"
+        exec tmux split-window -d -h -p 30 ${ATC_DIRECTOR_PANE:+-t "$ATC_DIRECTOR_PANE"} "$inner"
     fi
 
     local prompt_content

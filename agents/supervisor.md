@@ -194,44 +194,24 @@ Use these model assignments when spawning subagents:
 | Approver | `haiku` | Checklist-driven routing — mechanical, rule-based |
 | Merger | `haiku` | Validate spec, squash merge, run tests — fully mechanical |
 
-Worker spawn — 3-step v2 protocol:
+Worker spawn — Agent() subagent:
 
-**Step 1** — Register:
+Workers run as plain `Agent()` subagents **inside this Supervisor session**.
+Do NOT call `spawn-worker.sh`. Workers inherit the Supervisor's ATC bearer token
+(role=supervisor), which grants all needed permissions: `submit`, `create_worktree`,
+and `update_worktree_status` all accept supervisor-role callers.
+
 ```
-mcp__atc__register_worker(
-  identity="worker:<project>:<instance>",
-  project="<project>",
-  issue_ref="<issue-ref>",
-  chunk_id="<chunk-id>"
+Agent(
+  model: "sonnet",
+  run_in_background: true,
+  prompt: "<issue ref, repo path, worktree instructions, ATC tool usage>"
 )
 ```
 
-**Step 2** — Mint child token (save the `token` field):
-```
-mcp__atc__mint_child_token(
-  parent_identity="supervisor:<project>:<user>:<instance>",
-  target_identity="worker:<project>:<instance>",
-  target_role="worker",
-  ttl_seconds=7200
-)
-```
-
-**Step 3** — Write prompt to file then spawn:
-```bash
-ATC_CHILD_TOKEN=<token-from-step-2> \
-SUPERVISOR_ID="supervisor:<project>:<user>:<instance>" \
-bash /mnt/b6d8b397-9fc1-42ac-a0da-8664a73d4ee9/airl-workflow/scripts/spawn-worker.sh \
-  "worker:<project>:<instance>" "<project>" "<issue-ref>" \
-  /tmp/worker-<issue-ref>-<chunk-id>-prompt.md
-```
-Use `run_in_background=true` for parallel Workers.
-
-On Worker completion: `mcp__atc__unregister_worker(identity="worker:<project>:<instance>")`
-
-**Why:** Workers spawned via `Agent(team_name=...)` inherit the Supervisor's bearer token
-(role=supervisor), which causes role-gated ATC calls (e.g. `mcp__atc__submit`) to fail.
-The 3-step protocol mints a fresh token with role=worker so the Worker operates under
-the correct identity.
+Use `run_in_background=true` for parallel Workers on independent file chunks.
+Workers appear in the Supervisor's conversation context — they do NOT get separate
+tmux panes. No ATC registration or token-minting is needed.
 
 Example Critic spawn:
 ```
