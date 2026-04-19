@@ -232,7 +232,7 @@ async def http_agent_usage(request: Request) -> Response:
     if session_id is not None and not isinstance(session_id, str):
         session_id = None
 
-    caller: TokenRecord = request.state.caller
+    caller: TokenRecord = caller_var.get()
     async with state.pool.acquire() as conn:
         async with conn.transaction():
             inserted = await conn.fetchval(
