@@ -1,5 +1,6 @@
 server:
   http_listen_port: 9080
+  grpc_listen_port: 0
 
 positions:
   filename: /tmp/promtail-positions.yaml
@@ -20,6 +21,8 @@ scrape_configs:
         target_label: container
       - source_labels: [__meta_docker_container_label_role]
         target_label: role
+      - replacement: "docker"
+        target_label: job
 
   - job_name: agent_sessions
     static_configs:

@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator
 
 import asyncpg
+import httpx
 import uvicorn
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -244,6 +245,65 @@ async def api_repos(_: Request) -> JSONResponse:
     ])
 
 
+async def api_gitea_repos(_: Request) -> JSONResponse:
+    """Proxy Gitea org repos — returns same shape as /api/repos but sourced live."""
+    base  = os.environ.get("GITEA_URL", "http://127.0.0.1:8418")
+    org   = os.environ.get("GITEA_ORG", "MinimumBuilds")
+    token = os.environ.get("GITEA_TOKEN", "")
+    headers = {"Authorization": f"token {token}"} if token else {}
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            resp = await client.get(
+                f"{base}/api/v1/orgs/{org}/repos",
+                params={"limit": 50, "page": 1},
+                headers=headers,
+            )
+            resp.raise_for_status()
+            raw = resp.json() if isinstance(resp.json(), list) else []
+
+            # Fetch last commit for each repo — semaphore limits burst to 4 parallel
+            import asyncio as _asyncio
+            _sem = _asyncio.Semaphore(4)
+
+            async def get_commit(r: dict) -> dict:
+                name = r.get("name", "")
+                branch = r.get("default_branch", "main")
+                async with _sem:
+                    try:
+                        cr = await client.get(
+                            f"{base}/api/v1/repos/{org}/{name}/branches/{branch}",
+                            headers=headers, timeout=8,
+                        )
+                        if cr.is_success:
+                            c = cr.json().get("commit", {})
+                            return {
+                                "hash":    c.get("id", "")[:7],
+                                "subject": c.get("message", "").split("\n")[0][:80],
+                                "iso":     c.get("timestamp"),
+                            }
+                    except Exception:
+                        pass
+                return {"hash": "", "subject": r.get("description", ""), "iso": None}
+
+            commits = await _asyncio.gather(*[get_commit(r) for r in raw])
+    except Exception as exc:
+        log.warning("Gitea repos fetch failed: %s", exc)
+        return JSONResponse([])
+
+    repos = []
+    for r, commit in zip(raw, commits):
+        repos.append({
+            "name":     r.get("name", ""),
+            "exists":   True,
+            "version":  None,
+            "commit":   commit,
+            "ci":       None,
+            "html_url": r.get("html_url", ""),
+        })
+    repos.sort(key=lambda x: x["name"].lower())
+    return JSONResponse(repos)
+
+
 async def api_triage(_: Request) -> JSONResponse:
     return JSONResponse(
         {"error": "Not yet implemented in v2. Will be routed through an ATC MCP tool."},
@@ -283,9 +343,10 @@ def build_app() -> Starlette:
         log.warning("Dashboard static root not found: %s", STATIC_ROOT)
     return Starlette(
         routes=[
-            Route("/api/data",       api_data,       methods=["GET"]),
-            Route("/api/repos",      api_repos,      methods=["GET"]),
-            Route("/api/triage",     api_triage,     methods=["POST"]),
+            Route("/api/data",         api_data,         methods=["GET"]),
+            Route("/api/repos",        api_repos,        methods=["GET"]),
+            Route("/api/gitea-repos",  api_gitea_repos,  methods=["GET"]),
+            Route("/api/triage",       api_triage,       methods=["POST"]),
             Route("/api/gh-approve", api_gh_approve, methods=["POST"]),
             # Static files last — serves index.html and any other assets.
             Mount("/", app=StaticFiles(directory=str(STATIC_ROOT), html=True)),

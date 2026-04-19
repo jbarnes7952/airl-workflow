@@ -273,7 +273,7 @@
   <button data-tab="escalations">Escalations <span class="tab-badge alert" id="badge-escalations" style="display:none">0</span></button>
   <button data-tab="versions">Versions</button>
   <button data-tab="agents">Agents</button>
-  <button data-tab="github">GitHub <span class="tab-badge" id="badge-github">&#x2014;</span></button>
+  <button data-tab="github">Gitea <span class="tab-badge" id="badge-github">&#x2014;</span></button>
   <button data-tab="audit">Audit Log</button>
 </nav>
 
@@ -282,8 +282,7 @@
 
   <div class="tab-panel active" id="tab-dashboard">
     <div class="cards" id="stats-cards"></div>
-    <div class="panel"><h3>Open Escalations</h3><div id="dash-escalations" class="activity-scroll" style="max-height:64px"></div></div>
-    <div id="dash-triage-wrap" class="panel" style="margin-top:20px;display:none"><h3>&#x23F3; Pending Triage</h3><div id="dash-triage" class="activity activity-scroll"></div></div>
+    <div id="dash-escalations-wrap" class="panel" style="display:none;margin-bottom:0"><h3 style="color:var(--red)">&#x26A0; Open Escalations</h3><div id="dash-escalations" class="activity-scroll" style="max-height:64px"></div></div>
     <div id="dash-plan-review-wrap" class="panel" style="margin-top:20px;display:none"><h3>&#x1F4CB; Plan Review</h3><div id="dash-plan-review" class="activity activity-scroll"></div></div>
     <div id="dash-spec-review-wrap" class="panel" style="margin-top:20px;display:none"><h3>&#x1F4DD; Spec Review</h3><div id="dash-spec-review" class="activity activity-scroll"></div></div>
     <div style="margin-top:20px" class="panel">
@@ -409,7 +408,7 @@
 
   <div class="tab-panel" id="tab-github">
     <div class="section-header">
-      <h2>GitHub Issue Intake</h2>
+      <h2>Gitea Issue Intake</h2>
       <div class="filter-row">
         <select id="filter-gh-stage">
           <option value="">All stages</option>
@@ -593,8 +592,6 @@ function renderDashboard() {
     {label:'Active Sessions',value:s.active_workers,      color:'blue'},
     {label:'Pending Merges',value:s.pending_merges,      color:s.pending_merges>0?'amber':'green'},
     {label:'Escalations',   value:s.open_escalations,    color:s.open_escalations>0?'red':'green'},
-    {label:'GH Triage',     value:s.gh_pending_triage||0,color:(s.gh_pending_triage||0)>0?'amber':'blue'},
-    {label:'GH Review',     value:s.gh_awaiting_review||0,color:(s.gh_awaiting_review||0)>0?'blue':'blue'},
   ];
   $('stats-cards').innerHTML = cards.map(c =>
     '<div class="card '+c.color+'">'
@@ -739,9 +736,11 @@ function renderDashboard() {
   }
 
   const open = DATA.escalations.filter(e=>e.resolution_status==='open');
+  const escWrap = $('dash-escalations-wrap');
   if (!open.length) {
-    $('dash-escalations').innerHTML = '<div class="empty" style="color:var(--green)">\u2713 No open escalations</div>';
+    if (escWrap) escWrap.style.display = 'none';
   } else {
+    if (escWrap) escWrap.style.display = '';
     $('dash-escalations').innerHTML = open.slice(0,5).map(e =>
       '<div class="activity-row">'
       +'<span class="activity-time">'+reltime(e.created_at)+'</span>'
@@ -762,25 +761,6 @@ function renderDashboard() {
     +'<span class="activity-detail">'+esc(a.detail)+'</span>'
     +'</div>'
   ).join('');
-
-  const triageIssues = (DATA.gh_issues||[]).filter(i=>i.workflow_stage==='pending_triage');
-  const triageWrap = $('dash-triage-wrap');
-  if (triageIssues.length) {
-    triageWrap.style.display = '';
-    $('dash-triage').innerHTML = triageIssues.map(i =>
-      '<div class="activity-row" style="align-items:center;gap:8px">'
-      +'<span class="activity-time">'+reltime(i.created_at)+'</span>'
-      +'<a href="'+esc(i.gh_url||'')+'" target="_blank" style="color:var(--accent);white-space:nowrap">'
-        +esc((i.gh_repo||'').replace(/.*\//,''))+'#'+esc(i.gh_issue_number)+'</a>'
-      +'<span style="color:var(--accent);white-space:nowrap">'+esc(i.project||'?')+'</span>'
-      +'<span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(i.title)+'</span>'
-      +'<button class="triage-btn triage-accept" data-number="'+esc(i.gh_issue_number)+'" data-project="'+esc(i.project||'')+'" data-action="accept">Accept</button>'
-      +' <button class="triage-btn triage-reject" data-number="'+esc(i.gh_issue_number)+'" data-project="'+esc(i.project||'')+'" data-action="reject">Reject</button>'
-      +'</div>'
-    ).join('');
-  } else {
-    triageWrap.style.display = 'none';
-  }
 
   // ── Plan Review cards ──
   // All user-provided values (title, repo, number, url, project) pass through esc() before insertion
@@ -1027,7 +1007,7 @@ function renderAgents() {
   ).join('') || emptyRow(8,'No agents.');
 }
 
-/* ── GitHub Issues ── */
+/* ── Gitea Issues ── */
 function populateGhProjectFilter() {
   const projs = [...new Set((DATA.gh_issues||[]).map(i=>i.project).filter(Boolean))].sort();
   const sel = $('filter-gh-project');
@@ -1085,7 +1065,7 @@ function renderGhIssues() {
   populateGhProjectFilter();
   const rows = filteredGhIssues();
   const tb = $('github-body');
-  if (!rows.length) { tb.innerHTML = emptyRow(10,'No GitHub issues match.'); }
+  if (!rows.length) { tb.innerHTML = emptyRow(10,'No Gitea issues match.'); }
   else {
     tb.innerHTML = rows.map(i => {
       const repoShort = esc((i.gh_repo||'').replace(/.*\//,''));
@@ -1269,7 +1249,7 @@ function renderRepos() {
 
 async function fetchRepos() {
   try {
-    const res = await fetch('/api/repos');
+    const res = await fetch('/api/gitea-repos');
     if (!res.ok) return;
     REPOS = await res.json();
     renderRepos();
