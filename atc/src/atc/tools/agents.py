@@ -27,9 +27,11 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 from typing import Any
 
 import asyncpg
+import httpx
 from mcp.server.fastmcp import FastMCP
 
 from atc.context import require_caller
@@ -48,6 +50,36 @@ async def _insert_with_unique_violation_handling(
     except asyncpg.UniqueViolationError as exc:
         raise ValueError(conflict_message) from exc
     return dict(row)
+
+
+async def _push_token_metrics(identity: str, row: asyncpg.Record, reason: str) -> None:
+    """Push token usage as a structured Loki log line. Best-effort, never blocks."""
+    loki_url = os.environ.get("LOKI_URL", "http://127.0.0.1:3100")
+    payload = {
+        "streams": [{
+            "stream": {
+                "job": "atc-metrics",
+                "agent": identity,
+                "event": reason,
+            },
+            "values": [[
+                str(int(asyncio.get_event_loop().time() * 1e9)),
+                json.dumps({
+                    "identity": identity,
+                    "tokens_in": row.get("tokens_in_total", 0),
+                    "tokens_out": row.get("tokens_out_total", 0),
+                    "turns": row.get("turns_total", 0),
+                    "last_usage_at": str(row.get("last_usage_at", "")),
+                    "event": reason,
+                }),
+            ]],
+        }]
+    }
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            await client.post(f"{loki_url}/loki/api/v1/push", json=payload)
+    except Exception:
+        pass  # Loki push is best-effort; never block agent operations
 
 
 async def _tree_impl(
@@ -279,8 +311,10 @@ async def _unregister(
                 f"— not self or direct parent (actual parent={parent!r})",
             )
     row = await conn.fetchrow(
-        "UPDATE agents SET status='idle', updated_at=datetime_now() "
-        "WHERE identity=$1 RETURNING identity, status, updated_at;",
+        """UPDATE agents SET status='idle', updated_at=datetime_now()
+           WHERE identity=$1
+           RETURNING identity, status, updated_at, tokens_in_total,
+                     tokens_out_total, turns_total, last_usage_at;""",
         target_identity,
     )
     if row is None:
@@ -298,6 +332,7 @@ async def _unregister(
         "VALUES ($1, 'revoke_ephemeral_tokens', $2, NULL, datetime_now());",
         caller_identity, target_identity,
     )
+    asyncio.create_task(_push_token_metrics(target_identity, row, "shutdown"))
     return dict(row)
 
 
@@ -425,7 +460,8 @@ def register_tools(mcp: FastMCP, state: Any) -> None:
                                   ELSE status
                                 END
                  WHERE identity = $1
-                RETURNING identity, role, status, heartbeat_at;
+                RETURNING identity, role, status, heartbeat_at, tokens_in_total,
+                          tokens_out_total, turns_total, last_usage_at;
                 """,
                 caller.identity,
             )
@@ -434,6 +470,7 @@ def register_tools(mcp: FastMCP, state: Any) -> None:
                     f"heartbeat called by {caller.identity!r} but no agents row "
                     f"exists — call register_{caller.role} first.",
                 )
+        asyncio.create_task(_push_token_metrics(caller.identity, row, "heartbeat"))
         return dict(row)
 
     # ────────────────────────── unregistration ──────────────────────────
@@ -490,6 +527,37 @@ def register_tools(mcp: FastMCP, state: Any) -> None:
         """Live agent tree as JSON. Renders in Claude via @-reference."""
         data = await _tree_impl(state.pool)
         return json.dumps(data, default=str, indent=2)
+
+    # ────────────────────────── metrics ──────────────────────────
+
+    @mcp.tool()
+    async def record_usage(
+        tokens_in: int,
+        tokens_out: int,
+        turns: int = 1,
+    ) -> dict[str, Any]:
+        """Record token usage and turn count for the calling agent.
+
+        Updates agents row with incremented totals and current timestamp.
+        """
+        caller = require_caller()
+        async with state.pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """
+                UPDATE agents
+                   SET tokens_in_total  = tokens_in_total  + $2,
+                       tokens_out_total = tokens_out_total + $3,
+                       turns_total      = turns_total      + $4,
+                       last_usage_at    = datetime_now()
+                 WHERE identity = $1
+                RETURNING identity, tokens_in_total, tokens_out_total,
+                          turns_total, last_usage_at;
+                """,
+                caller.identity, tokens_in, tokens_out, turns,
+            )
+            if not row:
+                raise ValueError(f"agent {caller.identity} not found")
+        return dict(row)
 
 
 # ─────────────────────────── background task ───────────────────────────
