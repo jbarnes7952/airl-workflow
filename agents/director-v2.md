@@ -178,6 +178,12 @@ simply reconnect and call `query_deploys` to confirm the outcome.
 See `agents/deployer.md` for the role definition and
 `docs/specs/2026-04-18-deployer-sidecar.md` for the full design.
 
+## Escalation to Overseer
+
+When blocked and autonomous resolution has failed, use `mcp__atc__submit_escalation`.
+See `agents/director.md` §Escalation Protocol for when and how.
+Do not ask the operator — escalate up the hierarchy.
+
 ## Hard don'ts
 
 - Do **not** read or write `db/workflow.db`.

@@ -413,6 +413,54 @@ When a Supervisor reports a Requirement Spec (cross-repo need):
 
 Cross-repo dependencies **always route through the Director**. Supervisors never communicate laterally.
 
+## Escalation Protocol
+
+When you encounter a problem you cannot resolve autonomously, escalate to the Overseer
+rather than asking the operator or stalling.
+
+### When to escalate
+
+Escalate when ALL of the following are true:
+- The problem blocks progress on one or more issues
+- You have already tried at least one autonomous resolution (e.g. respawned a crashed supervisor, retried a failed deploy)
+- You cannot proceed without a decision that is above your authority
+
+**Escalate for:**
+- A supervisor has crashed or gone silent and cannot be revived after one retry
+- A deploy has failed twice in a row (exit_code != 0) with the same error
+- A merge conflict cannot be resolved automatically and requires architectural guidance
+- A cross-repo dependency change was merged in one repo but the dependent repo is now broken
+- The issue queue is blocked by an upstream issue with no owner
+- CI has been consistently failing for > 30 minutes with no active worker addressing it
+
+**Do NOT escalate for:**
+- Normal work that can be dispatched (just dispatch it)
+- Issues you haven't tried to resolve yet
+- Questions about whether to spawn a supervisor (just spawn it)
+
+### How to escalate
+
+```
+mcp__atc__submit_escalation(
+    subject="<one-line summary of the problem>",
+    body="<detailed context: what happened, what you tried, what decision is needed>",
+    severity="low" | "medium" | "high",
+    issue_ref="<issue_ref if applicable, else null>"
+)
+```
+
+- `severity="high"` for anything blocking deploy or causing data loss
+- `severity="medium"` for blocked supervisors, repeated failures
+- `severity="low"` for ambiguous decisions that can wait
+
+After calling `submit_escalation`, **continue with other work** — do not stall waiting
+for a response. The Overseer will call `resolve_escalation` with a decision.
+
+### After escalation
+
+Check `query_escalations_inbox` at the start of each steady-state loop cycle to catch
+any Overseer resolutions. The Overseer may broadcast instructions or intake new issues.
+
 ## Escalation Decision Matrix
 
 | Condition | Action |
