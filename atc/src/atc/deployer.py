@@ -35,6 +35,14 @@ GITEA_URL   = os.environ.get("GITEA_URL", "http://192.168.0.135:8418/MinimumBuil
 # mounted NAS volume so git pull writes to the same tree that REPO_PATH exposes
 # to the docker daemon on the host.
 GIT_PATH    = os.environ.get("ATC_DEPLOYER_CHECKOUT", REPO_PATH)
+BUILD_PATH  = os.environ.get("BUILD_PATH", "/tmp/airl-wf-build")
+COMPOSE_FILE = os.environ.get(
+    "COMPOSE_FILE",
+    "/volume1/docker/airl-workflow/deploy/docker-compose.yml",
+)
+COMPOSE_BIN  = os.environ.get("COMPOSE_BIN", "/usr/local/bin/docker-compose")
+
+_SELF_RECREATE = False
 
 
 def _docker(cmd_args: list[str]) -> tuple[int, str]:
@@ -66,6 +74,44 @@ def _git_sync() -> tuple[int, str]:
     return result.returncode, (result.stdout + result.stderr).strip()
 
 
+def _compose_up(services: list[str]) -> tuple[int, str]:
+    """Recreate compose-managed containers with the current image."""
+    result = subprocess.run(
+        [COMPOSE_BIN, "-f", COMPOSE_FILE, "up", "-d", "--no-build"] + services,
+        capture_output=True, text=True, timeout=120,
+    )
+    return result.returncode, (result.stdout + result.stderr).strip()
+
+
+def _recreate_deployer() -> None:
+    """Stop, rm, and re-run atc-deployer so it picks up the new image."""
+    _docker(["stop", "atc-deployer"])
+    _docker(["rm", "atc-deployer"])
+    _docker([
+        "run", "-d",
+        "--name", "atc-deployer",
+        "--restart", "unless-stopped",
+        "--network", "host",
+        "--user", "root",
+        "-e", f"ATC_DB_URL={os.environ.get('ATC_DB_URL', 'postgresql://atc:atcpassword@127.0.0.1:5433/atc')}",
+        "-e", f"DOCKER_BIN={DOCKER}",
+        "-e", f"REPO_PATH={REPO_PATH}",
+        "-e", f"GITEA_URL={GITEA_URL}",
+        "-e", f"BUILD_PATH={BUILD_PATH}",
+        "-e", f"COMPOSE_FILE={COMPOSE_FILE}",
+        "-e", f"COMPOSE_BIN={COMPOSE_BIN}",
+        "-e", f"DEPLOYER_POLL_SEC={str(POLL_SEC)}",
+        "-e", f"ATC_IDENTITY={IDENTITY}",
+        "-v", f"{DOCKER}:{DOCKER}:ro",
+        "-v", "/var/run/docker.sock:/var/run/docker.sock",
+        "-v", f"{COMPOSE_BIN}:{COMPOSE_BIN}:ro",
+        "-v", f"{REPO_PATH}:{REPO_PATH}:ro",
+        "atc:0.1.0", "atc-deployer",
+    ])
+    # New container is running; this process exits cleanly
+    sys.exit(0)
+
+
 def _deploy(targets: list[str]) -> tuple[int, str]:
     """Build and restart the requested targets. Returns (exit_code, log)."""
     log_lines: list[str] = []
@@ -89,11 +135,22 @@ def _deploy(targets: list[str]) -> tuple[int, str]:
         log_lines.append(f"[build atc] exit={code}\n{out}")
         if code != 0:
             return code, "\n".join(log_lines)
-        # Restart atc containers
-        code, out = _docker(["restart"] + atc_targets)
-        log_lines.append(f"[restart {' '.join(atc_targets)}] exit={code}\n{out}")
-        if code != 0:
-            return code, "\n".join(log_lines)
+
+        # Also tag as atc:0.1.0 (used by compose-managed containers)
+        _docker(["tag", "atc:latest", "atc:0.1.0"])
+
+        # Recreate compose-managed containers (atc, atc-overseer, atc-dashboard)
+        compose_targets = [t for t in atc_targets if t != "atc-deployer"]
+        if compose_targets:
+            code, out = _compose_up(compose_targets)
+            log_lines.append(f"[compose up {' '.join(compose_targets)}] exit={code}\n{out}")
+            if code != 0:
+                return code, "\n".join(log_lines)
+
+        # Flag self-recreation (must happen AFTER DB update in run())
+        if "atc-deployer" in atc_targets:
+            global _SELF_RECREATE
+            _SELF_RECREATE = True
 
     for svc in other_targets:
         code, out = _docker(["restart", svc])
@@ -165,6 +222,9 @@ async def run(pool: asyncpg.Pool) -> None:
                         """,
                         status, exit_code, log_excerpt[-8000:], row["id"],
                     )
+                if _SELF_RECREATE:
+                    logger.info("Self-recreating atc-deployer with new image")
+                    _recreate_deployer()  # calls sys.exit(0)
         except Exception as exc:
             logger.exception("Deployer loop error: %s", exc)
 
