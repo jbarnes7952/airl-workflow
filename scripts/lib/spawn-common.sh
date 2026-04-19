@@ -187,7 +187,7 @@ EOF
             new_pane_id="$(tmux split-window -d -v -p 50 -t "$sup_pane" -P -F '#{pane_id}' "$inner")"
         else
             # First supervisor: split horizontally from director pane
-            new_pane_id="$(tmux split-window -d -h -p 35 ${ATC_DIRECTOR_PANE:+-t "$ATC_DIRECTOR_PANE"} -P -F '#{pane_id}' "$inner")"
+            new_pane_id="$(tmux split-window -d -h -p 50 ${ATC_DIRECTOR_PANE:+-t "$ATC_DIRECTOR_PANE"} -P -F '#{pane_id}' "$inner")"
         fi
         printf '%s' "$new_pane_id" > "$sup_pane_file"
         exec true
