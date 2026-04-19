@@ -163,7 +163,30 @@ EOF
         # split-window -h  : horizontal split (new pane to the RIGHT
         #                    of the current one, side-by-side)
         # split-window -p 30: new pane gets 30% of the width
-        exec tmux split-window -d -h -p 30 ${ATC_DIRECTOR_PANE:+-t "$ATC_DIRECTOR_PANE"} "$inner"
+        # 2-column layout: director left, supervisors stacked right.
+        # Track the supervisor-column pane in a session-scoped temp file.
+        local session_id
+        session_id="$(tmux display-message -p '#{session_id}' 2>/dev/null || echo noSession)"
+        local sup_pane_file="/tmp/atc-sup-pane-${session_id}"
+        local sup_pane=""
+        if [ -f "$sup_pane_file" ]; then
+            sup_pane="$(cat "$sup_pane_file")"
+            # Verify pane still exists
+            if ! tmux list-panes -a -F '#{pane_id}' 2>/dev/null | grep -qF "$sup_pane"; then
+                sup_pane=""
+            fi
+        fi
+
+        local new_pane_id
+        if [ -n "$sup_pane" ]; then
+            # Stack vertically inside the existing supervisor column
+            new_pane_id="$(tmux split-window -d -v -p 50 -t "$sup_pane" -P -F '#{pane_id}' "$inner")"
+        else
+            # First supervisor: split horizontally from director pane
+            new_pane_id="$(tmux split-window -d -h -p 35 ${ATC_DIRECTOR_PANE:+-t "$ATC_DIRECTOR_PANE"} -P -F '#{pane_id}' "$inner")"
+        fi
+        printf '%s' "$new_pane_id" > "$sup_pane_file"
+        exec true
     fi
 
     local prompt_content
