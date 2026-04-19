@@ -272,6 +272,14 @@ async def lifespan(app: Starlette) -> AsyncIterator[None]:
         ),
         name="atc.heartbeat_monitor",
     )
+    gc_task = asyncio.create_task(
+        tools_agents.gc_agents(
+            state,
+            interval_sec=int(os.environ.get("ATC_GC_INTERVAL", "3600")),
+            ttl_sec=int(os.environ.get("ATC_GC_TTL", "86400")),
+        ),
+        name="atc.gc_agents",
+    )
 
     try:
         yield
@@ -279,6 +287,11 @@ async def lifespan(app: Starlette) -> AsyncIterator[None]:
         hb_task.cancel()
         try:
             await hb_task
+        except (asyncio.CancelledError, Exception):  # noqa: BLE001
+            pass
+        gc_task.cancel()
+        try:
+            await gc_task
         except (asyncio.CancelledError, Exception):  # noqa: BLE001
             pass
         if state.pool is not None:

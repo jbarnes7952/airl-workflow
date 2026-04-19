@@ -531,3 +531,60 @@ async def heartbeat_monitor(
             raise
         except Exception:
             log.exception("heartbeat_monitor loop error (continuing)")
+
+
+async def gc_agents(
+    state: Any,
+    interval_sec: int = 3600,
+    ttl_sec: int = 86400,
+) -> None:
+    """Periodic GC: hard-delete idle agent rows older than ttl_sec.
+
+    Also deletes associated ephemeral_tokens. Worktrees are left intact
+    (they carry their own status). Audit-logs each deletion batch.
+    """
+    log.info(
+        "gc_agents starting (interval=%ds ttl=%ds)",
+        interval_sec, ttl_sec,
+    )
+    while True:
+        try:
+            await asyncio.sleep(interval_sec)
+            async with state.pool.acquire() as conn:
+                expired = await conn.fetch(
+                    f"""
+                    SELECT identity FROM agents
+                     WHERE status = 'idle'
+                       AND updated_at::timestamp
+                           < (now() AT TIME ZONE 'UTC')
+                             - INTERVAL '{ttl_sec} seconds'
+                    """,
+                )
+                if expired:
+                    identities = [r["identity"] for r in expired]
+                    await conn.execute(
+                        "DELETE FROM ephemeral_tokens WHERE identity = ANY($1)",
+                        identities,
+                    )
+                    await conn.execute(
+                        "DELETE FROM agents WHERE identity = ANY($1)",
+                        identities,
+                    )
+                    await conn.executemany(
+                        "INSERT INTO audit_log "
+                        "  (actor, action, target, detail, logged_at) "
+                        "VALUES ('system:gc_agents', 'gc_delete', $1, $2, datetime_now())",
+                        [
+                            (ident, f"idle TTL={ttl_sec}s expired")
+                            for ident in identities
+                        ],
+                    )
+                    log.info(
+                        "gc_agents: hard-deleted %d idle agent(s): %s",
+                        len(identities), identities,
+                    )
+        except asyncio.CancelledError:
+            log.info("gc_agents cancelled")
+            raise
+        except Exception:
+            log.exception("gc_agents loop error (continuing)")
