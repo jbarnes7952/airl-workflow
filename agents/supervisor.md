@@ -194,25 +194,44 @@ Use these model assignments when spawning subagents:
 | Approver | `haiku` | Checklist-driven routing — mechanical, rule-based |
 | Merger | `haiku` | Validate spec, squash merge, run tests — fully mechanical |
 
-Example Worker spawn:
+Worker spawn — 3-step v2 protocol:
+
+**Step 1** — Register:
 ```
-Agent(
-  name: "worker-<chunk>",          ← REQUIRED: descriptive name, worker-* prefix
-  model: "sonnet",
-  run_in_background: true,
-  prompt: "<issue ref, repo path, worktree convention, build instructions>"
+mcp__atc__register_worker(
+  identity="worker:<project>:<instance>",
+  project="<project>",
+  issue_ref="<issue-ref>",
+  chunk_id="<chunk-id>"
 )
 ```
 
-**REQUIRED: Register every Worker in the DB immediately after spawning:**
-```bash
-bash /mnt/b6d8b397-9fc1-42ac-a0da-8664a73d4ee9/airl-workflow/scripts/register-worker.sh \
-  worker-<chunk> <your-supervisor-identity> <Project>
+**Step 2** — Mint child token (save the `token` field):
 ```
-This makes the worker visible on the dashboard. The PostToolUse hook also does this automatically as a safety net, but the explicit call ensures the `parent_identity` link is correct. Unregister when the worker reports back:
-```bash
-bash /mnt/b6d8b397-9fc1-42ac-a0da-8664a73d4ee9/airl-workflow/scripts/unregister-worker.sh worker-<chunk>
+mcp__atc__mint_child_token(
+  parent_identity="supervisor:<project>:<user>:<instance>",
+  target_identity="worker:<project>:<instance>",
+  target_role="worker",
+  ttl_seconds=7200
+)
 ```
+
+**Step 3** — Write prompt to file then spawn:
+```bash
+ATC_CHILD_TOKEN=<token-from-step-2> \
+SUPERVISOR_ID="supervisor:<project>:<user>:<instance>" \
+bash /mnt/b6d8b397-9fc1-42ac-a0da-8664a73d4ee9/airl-workflow/scripts/spawn-worker.sh \
+  "worker:<project>:<instance>" "<project>" "<issue-ref>" \
+  /tmp/worker-<issue-ref>-<chunk-id>-prompt.md
+```
+Use `run_in_background=true` for parallel Workers.
+
+On Worker completion: `mcp__atc__unregister_worker(identity="worker:<project>:<instance>")`
+
+**Why:** Workers spawned via `Agent(team_name=...)` inherit the Supervisor's bearer token
+(role=supervisor), which causes role-gated ATC calls (e.g. `mcp__atc__submit`) to fail.
+The 3-step protocol mints a fresh token with role=worker so the Worker operates under
+the correct identity.
 
 Example Critic spawn:
 ```
