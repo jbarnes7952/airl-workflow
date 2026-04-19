@@ -138,13 +138,17 @@ printf '\033]2;%s\033\\\\' "$pane_title" >&2 || true
 echo "[spawn] pane=$pane_title  mcp_cfg=$mcp_cfg"
 echo "[spawn] prompt=$prompt_file"
 echo "----"
+LOG_DIR="/var/log/atc/agents"
+mkdir -p "\$LOG_DIR" 2>/dev/null || true
+LOG_FILE="\$LOG_DIR/\$(printf '%s' "$pane_title" | tr -sc 'a-zA-Z0-9_:-' '_').log"
+printf '[%s] [spawn] identity=%s\n' "\$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$pane_title" >> "\$LOG_FILE" 2>/dev/null || true
 claude \\
     --model "${ATC_SPAWN_MODEL:-claude-sonnet-4-6}" \\
     --mcp-config "$mcp_cfg" \\
     --allowedTools "$ATC_CLAUDE_ALLOWED_TOOLS" \\
     --output-format stream-json --verbose --include-partial-messages \\
     -p "\$(cat "$prompt_file")" \\
-  | "$ATC_STREAM_PRETTY"
+  | "$ATC_STREAM_PRETTY" | tee -a "\$LOG_FILE" 2>/dev/null || true
 ec=\${PIPESTATUS[0]}
 echo "----"
 echo "[spawn] claude exited (ec=\$ec). Pane will close in 30s; press any key to keep open."

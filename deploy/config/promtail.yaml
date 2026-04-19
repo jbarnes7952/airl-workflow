@@ -1,0 +1,36 @@
+server:
+  http_listen_port: 9080
+
+positions:
+  filename: /tmp/promtail-positions.yaml
+
+clients:
+  - url: http://127.0.0.1:3100/loki/api/v1/push
+
+scrape_configs:
+  - job_name: docker
+    docker_sd_configs:
+      - host: unix:///var/run/docker.sock
+        refresh_interval: 5s
+        filters:
+          - name: name
+            values: [atc, atc-overseer, atc-dashboard, atc-deployer, loki, promtail, grafana]
+    relabel_configs:
+      - source_labels: [__meta_docker_container_name]
+        target_label: container
+      - source_labels: [__meta_docker_container_label_role]
+        target_label: role
+
+  - job_name: agent_sessions
+    static_configs:
+      - targets: [localhost]
+        labels:
+          job: agent_sessions
+          __path__: /var/log/atc/agents/*.log
+    pipeline_stages:
+      - regex:
+          expression: '\[(?P<identity>[^\]]+)\]'
+      - labels:
+          identity:
+      - static_labels:
+          source: agent_session
