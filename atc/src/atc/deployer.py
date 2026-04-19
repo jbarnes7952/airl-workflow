@@ -31,10 +31,10 @@ POLL_SEC    = int(os.environ.get("DEPLOYER_POLL_SEC", "10"))
 IDENTITY    = os.environ.get("ATC_IDENTITY", "deployer:airl-workflow:nas:01")
 
 
-def _ssh(cmd: str) -> tuple[int, str]:
-    """Run a shell command on the NAS via SSH. Returns (exit_code, output)."""
+def _docker(cmd_args: list[str]) -> tuple[int, str]:
+    """Run a docker command. Returns (exit_code, output)."""
     result = subprocess.run(
-        ["ssh", NAS_HOST, cmd],
+        [DOCKER] + cmd_args,
         capture_output=True, text=True, timeout=300,
     )
     return result.returncode, (result.stdout + result.stderr).strip()
@@ -50,21 +50,22 @@ def _deploy(targets: list[str]) -> tuple[int, str]:
 
     if atc_targets:
         logger.info("Building atc image for targets: %s", atc_targets)
-        code, out = _ssh(
-            f"sudo -n {DOCKER} build -t atc:latest -f {REPO_PATH}/atc/Dockerfile {REPO_PATH}/atc/"
-        )
+        code, out = _docker([
+            "build", "-t", "atc:latest",
+            "-f", f"{REPO_PATH}/atc/Dockerfile",
+            f"{REPO_PATH}/atc/"
+        ])
         log_lines.append(f"[build atc] exit={code}\n{out}")
         if code != 0:
             return code, "\n".join(log_lines)
         # Restart atc containers
-        containers = " ".join(atc_targets)
-        code, out = _ssh(f"sudo -n {DOCKER} restart {containers}")
-        log_lines.append(f"[restart {containers}] exit={code}\n{out}")
+        code, out = _docker(["restart"] + atc_targets)
+        log_lines.append(f"[restart {' '.join(atc_targets)}] exit={code}\n{out}")
         if code != 0:
             return code, "\n".join(log_lines)
 
     for svc in other_targets:
-        code, out = _ssh(f"sudo -n {DOCKER} restart {svc}")
+        code, out = _docker(["restart", svc])
         log_lines.append(f"[restart {svc}] exit={code}\n{out}")
         if code != 0:
             return code, "\n".join(log_lines)
