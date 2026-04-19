@@ -159,10 +159,6 @@ EOF
         # Detach the outer trap so it doesn't rm the MCP cfg before
         # tmux's child has read it.
         trap - EXIT INT TERM
-        # split-window -d  : create new pane without stealing focus
-        # split-window -h  : horizontal split (new pane to the RIGHT
-        #                    of the current one, side-by-side)
-        # split-window -p 30: new pane gets 30% of the width
         # 2-column layout: director left, supervisors stacked right.
         # Track the supervisor-column pane in a session-scoped temp file.
         local session_id
