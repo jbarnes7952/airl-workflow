@@ -60,7 +60,7 @@ body {
 .grid {
   flex: 1;
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: 1fr;
   gap: 1px;
   background: rgba(120, 180, 255, 0.08);
   min-height: 0;
@@ -1630,23 +1630,12 @@ function App() {
 
   const theme = THEMES[tweaks.theme] || THEMES.cyber;
 
-  const { posNeural, posSwarm, posConst, edgesHier, edgesSyn } = useMemo(() => {
-    if (!raw) return { posNeural: new Map(), posSwarm: new Map(), posConst: new Map(), edgesHier: [], edgesSyn: [] };
-    const posNeural = layoutNeural(raw.agents);
-    const posSwarm = layoutSwarm(raw.agents);
-    const posConst = layoutConstellation(raw.agents);
-    return {
-      posNeural,
-      posSwarm,
-      posConst,
-      edgesHier: null, // built per-view
-      edgesSyn: null,
-    };
+  const posNeural = useMemo(() => {
+    if (!raw) return new Map();
+    return layoutNeural(raw.agents);
   }, [raw]);
 
   const edgesForNeural = useMemo(() => posNeural.size ? buildSynapticEdges(posNeural) : [], [posNeural]);
-  const edgesForSwarm  = useMemo(() => posSwarm.size  ? buildEdges(posSwarm)  : [], [posSwarm]);
-  const edgesForConst  = useMemo(() => posConst.size  ? buildEdges(posConst)  : [], [posConst]);
 
   const stats = useMemo(() => {
     if (!raw) return {};
@@ -1682,28 +1671,6 @@ function App() {
           subtitle="Role-stratified layers · synaptic lateral links"
           positions={posNeural}
           edges={edgesForNeural}
-          theme={theme}
-          showLabels={tweaks.showLabels}
-          selectedId={selectedId}
-          onSelect={setSelectedId}
-        />
-        <Viewport
-          style="swarm"
-          title="Living Swarm"
-          subtitle="Force-directed · organic parent–child attraction"
-          positions={posSwarm}
-          edges={edgesForSwarm}
-          theme={theme}
-          showLabels={tweaks.showLabels}
-          selectedId={selectedId}
-          onSelect={setSelectedId}
-        />
-        <Viewport
-          style="constellation"
-          title="Command Constellation"
-          subtitle="Tilted orbital rings · tiered by role"
-          positions={posConst}
-          edges={edgesForConst}
           theme={theme}
           showLabels={tweaks.showLabels}
           selectedId={selectedId}
