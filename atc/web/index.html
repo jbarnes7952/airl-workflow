@@ -281,18 +281,26 @@
   <div id="error-banner"></div>
 
   <div class="tab-panel active" id="tab-dashboard">
-    <div class="cards" id="stats-cards"></div>
-    <div id="dash-escalations-wrap" class="panel" style="display:none;margin-bottom:0"><h3 style="color:var(--red)">&#x26A0; Open Escalations</h3><div id="dash-escalations" class="activity-scroll" style="max-height:64px"></div></div>
-    <div id="dash-plan-review-wrap" class="panel" style="margin-top:20px;display:none"><h3>&#x1F4CB; Plan Review</h3><div id="dash-plan-review" class="activity activity-scroll"></div></div>
-    <div id="dash-spec-review-wrap" class="panel" style="margin-top:20px;display:none"><h3>&#x1F4DD; Spec Review</h3><div id="dash-spec-review" class="activity activity-scroll"></div></div>
-    <div style="margin-top:20px" class="panel">
-      <h3>&#x25B6; Active Sessions</h3>
-      <div id="dash-active"></div>
+    <div class="tab-bar" style="display:flex;gap:8px;margin-bottom:12px;border-bottom:2px solid var(--border);padding-bottom:0">
+      <button class="tab-btn active" data-tab="queue" style="background:none;border:none;color:var(--muted);cursor:pointer;padding:8px 16px;font-family:'Orbitron',monospace;font-size:9px;font-weight:600;letter-spacing:0.14em;text-transform:uppercase;white-space:nowrap;border-bottom:2px solid transparent;transition:color 0.15s,border-color 0.15s,text-shadow 0.15s;margin-bottom:-2px">Queue</button>
+      <button class="tab-btn" data-tab="repos" style="background:none;border:none;color:var(--muted);cursor:pointer;padding:8px 16px;font-family:'Orbitron',monospace;font-size:9px;font-weight:600;letter-spacing:0.14em;text-transform:uppercase;white-space:nowrap;border-bottom:2px solid transparent;transition:color 0.15s,border-color 0.15s,text-shadow 0.15s;margin-bottom:-2px">Ecosystem Repos</button>
     </div>
-    <div class="panel" style="margin-top:20px"><h3>Recent Activity</h3><div id="dash-audit" class="activity activity-scroll"></div></div>
-    <div style="margin-top:20px" class="panel">
-      <h3>&#x25B6; Ecosystem Repos</h3>
-      <div id="dash-repos"><div class="empty">// LOADING //</div></div>
+    <div id="tab-queue" class="tab-content active">
+      <div class="cards" id="stats-cards"></div>
+      <div id="dash-escalations-wrap" class="panel" style="display:none;margin-bottom:0"><h3 style="color:var(--red)">&#x26A0; Open Escalations</h3><div id="dash-escalations" class="activity-scroll" style="max-height:64px"></div></div>
+      <div id="dash-plan-review-wrap" class="panel" style="margin-top:20px;display:none"><h3>&#x1F4CB; Plan Review</h3><div id="dash-plan-review" class="activity activity-scroll"></div></div>
+      <div id="dash-spec-review-wrap" class="panel" style="margin-top:20px;display:none"><h3>&#x1F4DD; Spec Review</h3><div id="dash-spec-review" class="activity activity-scroll"></div></div>
+      <div style="margin-top:20px" class="panel">
+        <h3>&#x25B6; Active Sessions</h3>
+        <div id="dash-active"></div>
+      </div>
+      <div class="panel" style="margin-top:20px"><h3>Recent Activity</h3><div id="dash-audit" class="activity activity-scroll"></div></div>
+    </div>
+    <div id="tab-repos" class="tab-content" style="display:none">
+      <div style="margin-top:20px" class="panel">
+        <h3>&#x25B6; Ecosystem Repos</h3>
+        <div id="dash-repos"><div class="empty">// LOADING //</div></div>
+      </div>
     </div>
   </div>
 
@@ -542,13 +550,39 @@ function emptyRow(cols, msg) {
   return '<tr><td colspan="'+cols+'" class="empty">'+esc(msg)+'</td></tr>';
 }
 
-/* Tab switching */
+/* Tab switching - main nav tabs */
 document.querySelectorAll('#tabs button').forEach(btn => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('#tabs button').forEach(b => b.classList.remove('active'));
     document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
     btn.classList.add('active');
     $('tab-'+btn.dataset.tab).classList.add('active');
+  });
+});
+
+/* Tab switching - dashboard sub-tabs */
+document.querySelectorAll('.tab-bar button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.tab-bar button').forEach(b => {
+      b.classList.remove('active');
+      b.style.color='var(--muted)';
+      b.style.textShadow='none';
+      b.style.borderBottomColor='transparent';
+    });
+    document.querySelectorAll('#tab-dashboard .tab-content').forEach(c => {
+      c.classList.remove('active');
+      c.style.display = 'none';
+    });
+    btn.classList.add('active');
+    btn.style.color='var(--accent)';
+    btn.style.textShadow='0 0 10px rgba(240,160,0,0.5)';
+    btn.style.borderBottomColor='var(--accent)';
+    const tabId = 'tab-' + btn.dataset.tab;
+    const tab = document.getElementById(tabId);
+    if (tab) {
+      tab.classList.add('active');
+      tab.style.display = 'block';
+    }
   });
 });
 
