@@ -209,6 +209,7 @@
   .session-tree { width:100%; }
   .tree-row { display:flex; align-items:center; gap:6px; padding:3px 0; min-height:26px; }
   .tree-row:hover { background:rgba(240,160,0,0.03); }
+  .orphan-badge { font-size:9px; color:var(--amber); margin-left:6px; opacity:0.8; }
   .tree-connector { color:var(--border-bright); font-family:'IBM Plex Mono',monospace;
     font-size:11px; line-height:1; flex-shrink:0; user-select:none; }
   .tree-label { display:flex; align-items:center; gap:6px; flex-wrap:wrap; min-width:0; }
@@ -282,6 +283,9 @@
   <div class="tab-panel active" id="tab-dashboard">
     <div class="cards" id="stats-cards"></div>
     <div class="panel"><h3>Open Escalations</h3><div id="dash-escalations" class="activity-scroll" style="max-height:64px"></div></div>
+    <div id="dash-triage-wrap" class="panel" style="margin-top:20px;display:none"><h3>&#x23F3; Pending Triage</h3><div id="dash-triage" class="activity activity-scroll"></div></div>
+    <div id="dash-plan-review-wrap" class="panel" style="margin-top:20px;display:none"><h3>&#x1F4CB; Plan Review</h3><div id="dash-plan-review" class="activity activity-scroll"></div></div>
+    <div id="dash-spec-review-wrap" class="panel" style="margin-top:20px;display:none"><h3>&#x1F4DD; Spec Review</h3><div id="dash-spec-review" class="activity activity-scroll"></div></div>
     <div style="margin-top:20px" class="panel">
       <h3>&#x25B6; Active Sessions</h3>
       <div id="dash-active"></div>
@@ -658,11 +662,13 @@ function renderDashboard() {
       const roleTag = badge(a.role, roleColor);
       const projTag = a.project ? '<span style="color:var(--accent);font-size:11px">'+esc(a.project)+'</span>' : '';
       const ts = a.updated_at ? '<span class="tree-meta">'+reltime(a.updated_at)+'</span>' : '';
+      const orphanTag = a.orphan ? '<span class="orphan-badge">⚠ orphaned</span>' : '';
       return '<div class="tree-row">'
         +'<span class="tree-connector">'+esc(prefix)+'</span>'
         +dot
         +'<div class="tree-label">'
         +'<span class="tree-id '+idClass+'">'+esc(a.identity)+'</span>'
+        +orphanTag
         +roleTag
         +projTag
         +ts
