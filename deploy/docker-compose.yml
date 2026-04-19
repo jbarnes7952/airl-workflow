@@ -120,6 +120,7 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - /volume1/docker/atc/logs:/var/log/atc:ro
       - /volume1/docker/loki/config/promtail.yaml:/etc/promtail/promtail.yaml:ro
+      - /volume1/docker/promtail/data:/tmp/promtail
     command: -config.file=/etc/promtail/promtail.yaml
     depends_on:
       - loki

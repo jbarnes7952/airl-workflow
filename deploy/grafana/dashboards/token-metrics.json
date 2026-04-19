@@ -1,0 +1,422 @@
+{
+  "id": 3,
+  "panels": [
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "dfjj6c3s80hdsb"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "fixedColor": "blue",
+            "mode": "fixed"
+          },
+          "unit": "short"
+        }
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 0
+      },
+      "id": 1,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "dfjj6c3s80hdsb"
+          },
+          "format": "table",
+          "rawSql": "SELECT COALESCE(SUM(tokens_in_total),0) AS value FROM agents",
+          "refId": "A"
+        }
+      ],
+      "title": "Total Tokens In",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "dfjj6c3s80hdsb"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "fixedColor": "green",
+            "mode": "fixed"
+          },
+          "unit": "short"
+        }
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 0
+      },
+      "id": 2,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "dfjj6c3s80hdsb"
+          },
+          "format": "table",
+          "rawSql": "SELECT COALESCE(SUM(tokens_out_total),0) AS value FROM agents",
+          "refId": "A"
+        }
+      ],
+      "title": "Total Tokens Out",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "dfjj6c3s80hdsb"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "fixedColor": "orange",
+            "mode": "fixed"
+          },
+          "unit": "short"
+        }
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 12,
+        "y": 0
+      },
+      "id": 3,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "dfjj6c3s80hdsb"
+          },
+          "format": "table",
+          "rawSql": "SELECT COALESCE(SUM(turns_total),0) AS value FROM agents",
+          "refId": "A"
+        }
+      ],
+      "title": "Total Turns",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "dfjj6c3s80hdsb"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 3
+              },
+              {
+                "color": "red",
+                "value": 8
+              }
+            ]
+          },
+          "unit": "short"
+        }
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 0
+      },
+      "id": 4,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "dfjj6c3s80hdsb"
+          },
+          "format": "table",
+          "rawSql": "SELECT COUNT(*) AS value FROM agents WHERE status='active' AND role NOT IN ('overseer','director')",
+          "refId": "A"
+        }
+      ],
+      "title": "Active Agents",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "dfjj6c3s80hdsb"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "displayMode": "auto"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Registered"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 140
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Last Active"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 140
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 4
+      },
+      "id": 5,
+      "options": {
+        "sortBy": [
+          {
+            "desc": true,
+            "displayName": "Tokens In"
+          }
+        ]
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "dfjj6c3s80hdsb"
+          },
+          "format": "table",
+          "rawSql": "SELECT\n  identity AS \"Agent\",\n  role AS \"Role\",\n  COALESCE(project, '\u2014') AS \"Project\",\n  status AS \"Status\",\n  COALESCE(tokens_in_total,0) AS \"Tokens In\",\n  COALESCE(tokens_out_total,0) AS \"Tokens Out\",\n  COALESCE(turns_total,0) AS \"Turns\",\n  CASE WHEN COALESCE(turns_total,0)>0\n       THEN ROUND((COALESCE(tokens_in_total,0)+COALESCE(tokens_out_total,0))::numeric/turns_total,0)\n       ELSE 0 END AS \"Tokens/Turn\",\n  TO_CHAR(created_at::timestamptz,'MM-DD HH24:MI') AS \"Registered\",\n  COALESCE(TO_CHAR(last_usage_at::timestamptz,'MM-DD HH24:MI'),'\u2014') AS \"Last Active\"\nFROM agents\nORDER BY tokens_in_total DESC NULLS LAST, created_at DESC",
+          "refId": "A"
+        }
+      ],
+      "title": "Token Usage by Agent",
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "dfjj6c3s80hdsb"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 14
+      },
+      "id": 6,
+      "options": {
+        "barWidth": 0.97,
+        "groupWidth": 0.7,
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "orientation": "auto"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "dfjj6c3s80hdsb"
+          },
+          "format": "table",
+          "rawSql": "SELECT role AS \"Role\", COALESCE(SUM(tokens_in_total),0) AS \"Tokens In\", COALESCE(SUM(tokens_out_total),0) AS \"Tokens Out\" FROM agents GROUP BY role ORDER BY \"Tokens In\" DESC",
+          "refId": "A"
+        }
+      ],
+      "title": "Tokens by Role",
+      "type": "barchart"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "dfjj6c3s80hdsb"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 14
+      },
+      "id": 7,
+      "options": {
+        "barWidth": 0.97,
+        "groupWidth": 0.7,
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "orientation": "auto",
+        "xTickLabelRotation": -45
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "dfjj6c3s80hdsb"
+          },
+          "format": "table",
+          "rawSql": "SELECT COALESCE(project,'N/A') AS \"Project\", COALESCE(SUM(tokens_in_total),0) AS \"Tokens In\", COALESCE(SUM(tokens_out_total),0) AS \"Tokens Out\" FROM agents WHERE role NOT IN ('overseer','director') GROUP BY project ORDER BY \"Tokens In\" DESC",
+          "refId": "A"
+        }
+      ],
+      "title": "Tokens by Project",
+      "type": "barchart"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "dfjj6c3s80hdsb"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "displayMode": "auto"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Time"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 160
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Actor"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 210
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Action"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 140
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 22
+      },
+      "id": 8,
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "dfjj6c3s80hdsb"
+          },
+          "format": "table",
+          "rawSql": "SELECT\n  TO_CHAR(logged_at::timestamptz,'YYYY-MM-DD HH24:MI:SS') AS \"Time\",\n  actor AS \"Actor\",\n  action AS \"Action\",\n  target AS \"Target\",\n  LEFT(detail::text,150) AS \"Detail\"\nFROM audit_log\nORDER BY logged_at DESC LIMIT 100",
+          "refId": "A"
+        }
+      ],
+      "title": "Audit Log \u2014 Recent Agent Events",
+      "type": "table"
+    }
+  ],
+  "refresh": "60s",
+  "schemaVersion": 39,
+  "tags": [
+    "tokens",
+    "agents",
+    "airl"
+  ],
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "timezone": "browser",
+  "title": "Token Metrics",
+  "uid": "token-metrics-001",
+  "version": 4
+}
