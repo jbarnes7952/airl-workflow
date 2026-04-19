@@ -122,6 +122,22 @@ class _ConfigCache:
             return self._forges_data
 
 
+def _build_ssh_clone_url(forge_entry: dict[str, Any], path: str, default_host: str) -> str:
+    """Build an SSH clone URL honoring the forge's declared ssh_host/ssh_port/ssh_user.
+
+    Uses scp-style (user@host:path.git) when ssh_port is 22 or unset — matches
+    long-standing git convention and keeps GitHub-style forges compact. Uses
+    the explicit ssh://user@host:port/path.git URI form whenever a non-default
+    port is declared, because scp-style has no way to carry a port number.
+    """
+    host = forge_entry.get("ssh_host") or default_host
+    user = forge_entry.get("ssh_user", "git")
+    port = forge_entry.get("ssh_port")
+    if port and int(port) != 22:
+        return f"ssh://{user}@{host}:{port}/{path}.git"
+    return f"{user}@{host}:{path}.git"
+
+
 def _resolve_repo(
     cache: _ConfigCache,
     project: str,
@@ -165,7 +181,7 @@ def _resolve_repo(
 
     # Clone URL conventions per the Phase 4 spec.
     if forge_name == "gitea-local":
-        clone_url_ssh = f"git@192.168.0.135:{path}.git"
+        clone_url_ssh = _build_ssh_clone_url(forge_entry, path, default_host="192.168.0.135")
         clone_url_https = f"http://192.168.0.135:8418/{path}.git"
     elif forge_name == "github-minimumbuilds":
         clone_url_ssh = f"git@github.com:{path}.git"
@@ -173,7 +189,8 @@ def _resolve_repo(
     else:
         # Generic fallback: derive from base_url if the forge declares one.
         base_url = forge_entry.get("base_url", "").rstrip("/")
-        clone_url_ssh = f"git@{base_url.split('//')[-1].split('/')[0]}:{path}.git"
+        default_host = base_url.split("//")[-1].split("/")[0] if base_url else ""
+        clone_url_ssh = _build_ssh_clone_url(forge_entry, path, default_host=default_host)
         clone_url_https = f"{base_url}/{path}.git" if base_url else ""
 
     default_branch = repo_entry.get("default_branch") or forge_entry.get(
