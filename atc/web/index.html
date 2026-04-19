@@ -699,7 +699,7 @@ function renderDashboard() {
 
     function walk(a, depth, isLast) {
       const prefix = depth === 0 ? '' :
-        '  '.repeat(depth) + (isLast ? '└─ ' : '├─ ');
+        '  '.repeat(depth - 1) + (isLast ? '└─' : '├─');
       if (a.role === 'worker') {
         html += renderWorkerRow(workerNode(a), prefix);
       } else {
@@ -718,7 +718,7 @@ function renderDashboard() {
         +'⚠ Unregistered worktrees</span></div>';
       orphanWts.forEach((w, i) => {
         const isLast = i === orphanWts.length - 1;
-        const prefix = isLast ? '  └─ ' : '  ├─ ';
+        const prefix = isLast ? '└─' : '├─';
         html += '<div class="tree-row">'
           +'<span class="tree-connector">'+esc(prefix)+'</span>'
           +agentDot('active')
