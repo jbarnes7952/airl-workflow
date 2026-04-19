@@ -168,6 +168,10 @@ EOF
 
     local prompt_content
     prompt_content="$(cat "$prompt_file")"
+    # Disable the caller's EXIT trap before exec — bash fires EXIT traps on
+    # exec, which would delete the MCP config before claude reads it.
+    # The /tmp dir is left behind; that's acceptable for a session-scoped file.
+    trap - EXIT INT TERM
     exec claude \
         --model "${ATC_SPAWN_MODEL:-claude-sonnet-4-6}" \
         --mcp-config "$mcp_cfg" \
