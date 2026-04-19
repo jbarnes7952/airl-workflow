@@ -49,7 +49,9 @@ STATIC_ROOT = Path(os.environ.get("ATC_DASHBOARD_STATIC", "/app/web"))
 
 class AppState:
     pool: asyncpg.Pool | None = None
-    gitea_cache: dict = {}  # name → last-known-good commit dict
+    gitea_commit_cache: dict = {}   # repo name → last-known-good commit dict
+    gitea_full_cache: list = []     # last full repos response
+    gitea_cache_at: float = 0.0     # epoch seconds of last successful full fetch
 
 
 state = AppState()
@@ -247,13 +249,30 @@ async def api_repos(_: Request) -> JSONResponse:
 
 
 async def api_gitea_repos(_: Request) -> JSONResponse:
-    """Proxy Gitea org repos — returns same shape as /api/repos but sourced live."""
+    """Proxy Gitea org repos with commit data.
+
+    Full result is cached for 60 s. On a per-repo branch-fetch failure the
+    last-known-good commit is returned so transient Gitea hiccups don't blank
+    rows. Requests are serialised (no parallelism) to avoid overwhelming the
+    NAS-hosted Gitea instance.
+    """
+    import asyncio as _asyncio
+    import time as _time
+
+    # Serve from full cache if fresh (< 60 s old) and non-empty
+    if state.gitea_full_cache and (_time.monotonic() - state.gitea_cache_at) < 60:
+        return JSONResponse(state.gitea_full_cache)
+
     base  = os.environ.get("GITEA_URL", "http://127.0.0.1:8418")
     org   = os.environ.get("GITEA_ORG", "MinimumBuilds")
     token = os.environ.get("GITEA_TOKEN", "")
     headers = {"Authorization": f"token {token}"} if token else {}
+
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(connect=5.0, read=10.0, write=5.0, pool=5.0),
+            limits=httpx.Limits(max_connections=4, max_keepalive_connections=2),
+        ) as client:
             resp = await client.get(
                 f"{base}/api/v1/orgs/{org}/repos",
                 params={"limit": 50, "page": 1},
@@ -262,39 +281,43 @@ async def api_gitea_repos(_: Request) -> JSONResponse:
             resp.raise_for_status()
             raw = resp.json() if isinstance(resp.json(), list) else []
 
-            # Fetch last commit for each repo — semaphore limits burst to 3 parallel.
-            # On success, update the per-repo cache. On failure, return cached data so
-            # a transient Gitea hiccup doesn't blank out a row on the next refresh.
             import asyncio as _asyncio
-            _sem = _asyncio.Semaphore(3)
+            import urllib.request as _urlreq
+            import json as _json
 
-            async def get_commit(r: dict) -> dict:
-                name = r.get("name", "")
+            def _fetch_commit_sync(name: str, branch: str) -> dict:
+                """Synchronous urllib fetch — reliable on NAS Gitea, run via to_thread."""
+                url = f"{base}/api/v1/repos/{org}/{name}/branches/{branch}"
+                req = _urlreq.Request(url, headers=headers)
+                try:
+                    with _urlreq.urlopen(req, timeout=12) as resp:
+                        data = _json.loads(resp.read())
+                    c = data.get("commit", {})
+                    result = {
+                        "hash":    c.get("id", "")[:7],
+                        "subject": c.get("message", "").split("\n")[0][:80],
+                        "iso":     c.get("timestamp"),
+                    }
+                    state.gitea_commit_cache[name] = result
+                    return result
+                except Exception:
+                    pass
+                return state.gitea_commit_cache.get(
+                    name, {"hash": "", "subject": "", "iso": None}
+                )
+
+            # Run sync urllib fetches in thread executor — avoids httpx connection
+            # pool issues with NAS-hosted Gitea; urllib opens a fresh socket each time.
+            commits = []
+            for r in raw:
+                name   = r.get("name", "")
                 branch = r.get("default_branch", "main")
-                async with _sem:
-                    try:
-                        cr = await client.get(
-                            f"{base}/api/v1/repos/{org}/{name}/branches/{branch}",
-                            headers=headers, timeout=8,
-                        )
-                        if cr.is_success:
-                            c = cr.json().get("commit", {})
-                            result = {
-                                "hash":    c.get("id", "")[:7],
-                                "subject": c.get("message", "").split("\n")[0][:80],
-                                "iso":     c.get("timestamp"),
-                            }
-                            state.gitea_cache[name] = result
-                            return result
-                    except Exception:
-                        pass
-                # Return cached data if available, else empty
-                return state.gitea_cache.get(name, {"hash": "", "subject": "", "iso": None})
+                result = await _asyncio.to_thread(_fetch_commit_sync, name, branch)
+                commits.append(result)
 
-            commits = await _asyncio.gather(*[get_commit(r) for r in raw])
     except Exception as exc:
         log.warning("Gitea repos fetch failed: %s", exc)
-        return JSONResponse([])
+        return JSONResponse(state.gitea_full_cache or [])
 
     repos = []
     for r, commit in zip(raw, commits):
@@ -307,6 +330,9 @@ async def api_gitea_repos(_: Request) -> JSONResponse:
             "html_url": r.get("html_url", ""),
         })
     repos.sort(key=lambda x: x["name"].lower())
+
+    state.gitea_full_cache = repos
+    state.gitea_cache_at   = _time.monotonic()
     return JSONResponse(repos)
 
 
