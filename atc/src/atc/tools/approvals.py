@@ -18,10 +18,10 @@ Role restrictions are enforced via `require_caller(role=...)`:
 
     submit                 supervisor   (submits on behalf of its Worker)
     critic_review          critic
-    approve                approver
+    approve                approver | director | supervisor
     request_fix            approver
     escalate               approver
-    merge_approved         merger
+    merge_approved         merger | director | supervisor
     record_merge_failure   merger
     revert                 merger OR approver
     cascade                merger
@@ -434,7 +434,12 @@ def register_tools(mcp: FastMCP, state: Any) -> None:
         duty (they're expected to `query_approvals` at startup — or a
         future tool does that for them).
         """
-        caller = require_caller(role="approver")
+        caller = require_caller()
+        if caller.role not in ("approver", "director", "supervisor"):
+            raise PermissionError(
+                f"approve requires role 'approver', 'director', or 'supervisor', "
+                f"caller is {caller.role!r}",
+            )
         log.info("approve: approver=%s spec=%s", caller.identity, spec_id)
 
         async with state.pool.acquire() as conn:
@@ -653,7 +658,12 @@ def register_tools(mcp: FastMCP, state: Any) -> None:
         signed off. Flips merge_status to 'merged', marks the worktree
         'merged' too, and signals the Worker's Supervisor.
         """
-        caller = require_caller(role="merger")
+        caller = require_caller()
+        if caller.role not in ("merger", "director", "supervisor"):
+            raise PermissionError(
+                f"merge_approved requires role 'merger', 'director', or 'supervisor', "
+                f"caller is {caller.role!r}",
+            )
         log.info(
             "merge_approved: merger=%s spec=%s sha=%s",
             caller.identity, spec_id, merge_commit_sha,
