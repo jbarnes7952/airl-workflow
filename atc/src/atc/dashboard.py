@@ -49,6 +49,7 @@ STATIC_ROOT = Path(os.environ.get("ATC_DASHBOARD_STATIC", "/app/web"))
 
 class AppState:
     pool: asyncpg.Pool | None = None
+    gitea_cache: dict = {}  # name → last-known-good commit dict
 
 
 state = AppState()
@@ -261,9 +262,11 @@ async def api_gitea_repos(_: Request) -> JSONResponse:
             resp.raise_for_status()
             raw = resp.json() if isinstance(resp.json(), list) else []
 
-            # Fetch last commit for each repo — semaphore limits burst to 4 parallel
+            # Fetch last commit for each repo — semaphore limits burst to 3 parallel.
+            # On success, update the per-repo cache. On failure, return cached data so
+            # a transient Gitea hiccup doesn't blank out a row on the next refresh.
             import asyncio as _asyncio
-            _sem = _asyncio.Semaphore(4)
+            _sem = _asyncio.Semaphore(3)
 
             async def get_commit(r: dict) -> dict:
                 name = r.get("name", "")
@@ -276,14 +279,17 @@ async def api_gitea_repos(_: Request) -> JSONResponse:
                         )
                         if cr.is_success:
                             c = cr.json().get("commit", {})
-                            return {
+                            result = {
                                 "hash":    c.get("id", "")[:7],
                                 "subject": c.get("message", "").split("\n")[0][:80],
                                 "iso":     c.get("timestamp"),
                             }
+                            state.gitea_cache[name] = result
+                            return result
                     except Exception:
                         pass
-                return {"hash": "", "subject": r.get("description", ""), "iso": None}
+                # Return cached data if available, else empty
+                return state.gitea_cache.get(name, {"hash": "", "subject": "", "iso": None})
 
             commits = await _asyncio.gather(*[get_commit(r) for r in raw])
     except Exception as exc:
