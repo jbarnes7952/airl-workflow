@@ -85,7 +85,33 @@ def handle(evt: dict[str, Any]) -> None:
         sub = evt.get("subtype", "?")
         ms = evt.get("duration_ms", 0)
         cost = evt.get("total_cost_usd", 0)
-        print(f"[done] {sub} duration={ms}ms cost=${cost:.4f}", flush=True)
+        usage = evt.get("usage") or {}
+        tok_in  = usage.get("input_tokens", 0)
+        tok_out = usage.get("output_tokens", 0)
+        cache_r = usage.get("cache_read_input_tokens", 0)
+        cache_w = usage.get("cache_creation_input_tokens", 0)
+        parts = [f"[done] {sub} duration={ms}ms cost=${cost:.4f}",
+                 f"in={tok_in} out={tok_out}"]
+        if cache_r:
+            parts.append(f"cache_read={cache_r}")
+        if cache_w:
+            parts.append(f"cache_write={cache_w}")
+        print(" ".join(parts), flush=True)
+
+        # Write usage to a temp file so callers can report to ATC
+        import os, pathlib
+        identity = os.environ.get("ATC_IDENTITY", "")
+        if identity:
+            usage_file = pathlib.Path(f"/tmp/atc-usage-{identity.replace(':', '_')}.json")
+            try:
+                usage_file.write_text(json.dumps({
+                    "tokens_in": tok_in,
+                    "tokens_out": tok_out,
+                    "turns": 1,
+                    "identity": identity,
+                }))
+            except OSError:
+                pass
         return
 
     # rate_limit_event, etc — skip

@@ -150,6 +150,14 @@ claude \\
     -p "\$(cat "$prompt_file")" \\
   | "$ATC_STREAM_PRETTY" | tee -a "\$LOG_FILE" 2>/dev/null || true
 ec=\${PIPESTATUS[0]}
+# Report token usage to ATC if a usage file was written
+USAGE_FILE="/tmp/atc-usage-\$(printf '%s' "$pane_title" | tr -s ':' '_').json"
+if [ -f "\$USAGE_FILE" ] && command -v claude >/dev/null 2>&1; then
+    TOK_IN="\$(python3 -c "import json,sys; d=json.load(open('\$USAGE_FILE')); print(d.get('tokens_in',0))" 2>/dev/null || echo 0)"
+    TOK_OUT="\$(python3 -c "import json,sys; d=json.load(open('\$USAGE_FILE')); print(d.get('tokens_out',0))" 2>/dev/null || echo 0)"
+    echo "[spawn] usage: in=\$TOK_IN out=\$TOK_OUT"
+    rm -f "\$USAGE_FILE"
+fi
 echo "----"
 echo "[spawn] claude exited (ec=\$ec). Pane will close in 30s; press any key to keep open."
 read -t 30 -n 1 _ || true
