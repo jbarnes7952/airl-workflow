@@ -37,7 +37,7 @@ def _docker(cmd_args: list[str]) -> tuple[int, str]:
     """Run a docker command. Returns (exit_code, output)."""
     result = subprocess.run(
         [DOCKER] + cmd_args,
-        capture_output=True, text=True, timeout=300,
+        capture_output=True, text=True, timeout=900,
     )
     return result.returncode, (result.stdout + result.stderr).strip()
 
