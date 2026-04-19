@@ -12,6 +12,13 @@ forges:
     api_path: /api/v1
     token_env: GITEA_TOKEN
     webhook_secret_env: GITEA_WEBHOOK_SECRET
+    # Gitea's built-in SSH server listens on port 2222 on the NAS (the host's
+    # own sshd owns port 22). Clone URLs therefore must use the explicit
+    # ssh://user@host:port/path form — scp-style "user@host:path" always
+    # implies port 22 and silently fails against the live server.
+    ssh_host: 192.168.0.135
+    ssh_port: 2222
+    ssh_user: git
 
   github-minimumbuilds:
     type: github
