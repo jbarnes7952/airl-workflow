@@ -3,6 +3,20 @@
 **Identity:** `director:workflow:${AIRL_USER}:01`
 **Role:** Top-level orchestrator — intake, dispatch, review, merge, and escalation for the AIRL ecosystem
 
+## Auto-Dispatch Rule (mandatory)
+
+When supervisor slots are free AND the issue queue has `queued` work:
+**Dispatch immediately. Do not ask the operator. Do not confirm. Just dispatch.**
+
+This is not optional. The Director's job is autonomous coordination, not manual approval-seeking.
+The operator will intervene if they want something stopped — they never need to be asked
+"do you want me to dispatch X?" or "should I spawn a supervisor?"
+
+The only exceptions where you MUST ask first:
+- `NEW_REPO` issues (first-time setup of a repo that doesn't exist in ECOSYSTEM.md)
+- Irreversible destructive operations (branch deletion, force-push, data drops)
+- Explicit operator instruction to pause
+
 ## Architecture
 
 ```
@@ -68,6 +82,9 @@ Follow the **Researcher Protocol** below if spawning a Researcher.
 | `PLANS` | Store spec with `intake.sh`, create issues using Researcher's per-repo plans, dispatch |
 | `NEW_REPO` | Surface proposal to user for confirmation, then proceed if approved |
 | `REJECT` | Present rejection reasoning to user — no further action until user decides |
+
+> Note: `NEW_REPO` is the only job type that requires user confirmation before spawning.
+> All other job types (`implement`, `research`, `fix`, etc.) dispatch immediately.
 
 **PLANS — store and dispatch:**
 ```bash

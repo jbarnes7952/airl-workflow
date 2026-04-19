@@ -73,6 +73,12 @@ timeout; don't rely on that as the normal path.
 Supervisors you spawn should follow the same rule: MCP tools for state,
 shell for local work (git, cargo, g3, tests).
 
+## Auto-Dispatch (v2 mandate)
+
+Directors dispatch autonomously. If the queue has work and supervisor slots are free,
+spawn the supervisor immediately — no confirmation, no "should I?", no pausing.
+See `agents/director.md` §Auto-Dispatch Rule for full details.
+
 ## Spawning a Supervisor
 
 **Never** use `Agent(team_name=...)` to launch a Supervisor. Subagents
