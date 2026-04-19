@@ -29,6 +29,8 @@ NAS_HOST    = os.environ.get("NAS_HOST", "192.168.0.135")
 REPO_PATH   = os.environ.get("REPO_PATH", "/volume1/docker/airl-workflow")
 POLL_SEC    = int(os.environ.get("DEPLOYER_POLL_SEC", "10"))
 IDENTITY    = os.environ.get("ATC_IDENTITY", "deployer:airl-workflow:nas:01")
+GITEA_URL   = os.environ.get("GITEA_URL", "http://192.168.0.135:8418/MinimumBuilds/airl-workflow.git")
+BUILD_PATH  = os.environ.get("BUILD_PATH", "/tmp/airl-wf-build")
 
 
 def _docker(cmd_args: list[str]) -> tuple[int, str]:
@@ -40,9 +42,32 @@ def _docker(cmd_args: list[str]) -> tuple[int, str]:
     return result.returncode, (result.stdout + result.stderr).strip()
 
 
+def _git_sync() -> tuple[int, str]:
+    """Clone or pull from Gitea into BUILD_PATH. Returns (exit_code, output)."""
+    import shutil
+    git_dir = os.path.join(BUILD_PATH, ".git")
+    if os.path.isdir(git_dir):
+        result = subprocess.run(
+            ["git", "-C", BUILD_PATH, "pull", "--ff-only"],
+            capture_output=True, text=True, timeout=120,
+        )
+    else:
+        shutil.rmtree(BUILD_PATH, ignore_errors=True)
+        result = subprocess.run(
+            ["git", "clone", "--depth=1", GITEA_URL, BUILD_PATH],
+            capture_output=True, text=True, timeout=120,
+        )
+    return result.returncode, (result.stdout + result.stderr).strip()
+
+
 def _deploy(targets: list[str]) -> tuple[int, str]:
     """Build and restart the requested targets. Returns (exit_code, log)."""
     log_lines: list[str] = []
+
+    code, out = _git_sync()
+    log_lines.append(f"[git sync] exit={code}\n{out}")
+    if code != 0:
+        return code, "\n".join(log_lines)
 
     # Determine if we need an atc image rebuild
     atc_targets = [t for t in targets if t in ATC_SERVICES]
@@ -52,8 +77,8 @@ def _deploy(targets: list[str]) -> tuple[int, str]:
         logger.info("Building atc image for targets: %s", atc_targets)
         code, out = _docker([
             "build", "-t", "atc:latest",
-            "-f", f"{REPO_PATH}/atc/Dockerfile",
-            f"{REPO_PATH}/atc/"
+            "-f", f"{BUILD_PATH}/atc/Dockerfile",
+            f"{BUILD_PATH}/atc/"
         ])
         log_lines.append(f"[build atc] exit={code}\n{out}")
         if code != 0:
