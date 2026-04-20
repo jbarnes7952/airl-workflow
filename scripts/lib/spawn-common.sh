@@ -167,29 +167,52 @@ EOF
         # Detach the outer trap so it doesn't rm the MCP cfg before
         # tmux's child has read it.
         trap - EXIT INT TERM
-        # 2-column layout: director left, supervisors stacked right.
-        # Track the supervisor-column pane in a session-scoped temp file.
         local session_id
         session_id="$(tmux display-message -p '#{session_id}' 2>/dev/null || echo noSession)"
-        local sup_pane_file="/tmp/atc-sup-pane-${session_id}"
-        local sup_pane=""
-        if [ -f "$sup_pane_file" ]; then
-            sup_pane="$(cat "$sup_pane_file")"
-            # Verify pane still exists
-            if ! tmux list-panes -a -F '#{pane_id}' 2>/dev/null | grep -qF "$sup_pane"; then
-                sup_pane=""
-            fi
-        fi
 
         local new_pane_id
-        if [ -n "$sup_pane" ]; then
-            # Stack vertically inside the existing supervisor column
-            new_pane_id="$(tmux split-window -d -v -p 50 -t "$sup_pane" -P -F '#{pane_id}' "$inner")"
-        else
-            # First supervisor: split horizontally from director pane
-            new_pane_id="$(tmux split-window -d -h -p 50 ${ATC_DIRECTOR_PANE:+-t "$ATC_DIRECTOR_PANE"} -P -F '#{pane_id}' "$inner")"
-        fi
-        printf '%s' "$new_pane_id" > "$sup_pane_file"
+
+        case "$pane_title" in
+            wk:*)
+                # Workers get a dedicated tmux window per project, named by project.
+                # Window 0 stays: Director (left) + Supervisors (right).
+                local worker_project
+                worker_project="$(printf '%s' "$pane_title" | cut -d: -f2)"
+                local wk_pane_file="/tmp/atc-wk-pane-${session_id}-${worker_project}"
+                local wk_pane=""
+                if [ -f "$wk_pane_file" ]; then
+                    wk_pane="$(cat "$wk_pane_file")"
+                    if ! tmux list-panes -a -F '#{pane_id}' 2>/dev/null | grep -qF "$wk_pane"; then
+                        wk_pane=""
+                    fi
+                fi
+                if [ -n "$wk_pane" ]; then
+                    # Additional worker: split within the existing project window
+                    new_pane_id="$(tmux split-window -d -v -p 50 -t "$wk_pane" -P -F '#{pane_id}' "$inner")"
+                else
+                    # First worker for this project: open a new named window
+                    new_pane_id="$(tmux new-window -d -n "$worker_project" -P -F '#{pane_id}' "$inner")"
+                fi
+                printf '%s' "$new_pane_id" > "$wk_pane_file"
+                ;;
+            *)
+                # Supervisors: 2-column layout in window 0 — director left, supervisors stacked right.
+                local sup_pane_file="/tmp/atc-sup-pane-${session_id}"
+                local sup_pane=""
+                if [ -f "$sup_pane_file" ]; then
+                    sup_pane="$(cat "$sup_pane_file")"
+                    if ! tmux list-panes -a -F '#{pane_id}' 2>/dev/null | grep -qF "$sup_pane"; then
+                        sup_pane=""
+                    fi
+                fi
+                if [ -n "$sup_pane" ]; then
+                    new_pane_id="$(tmux split-window -d -v -p 50 -t "$sup_pane" -P -F '#{pane_id}' "$inner")"
+                else
+                    new_pane_id="$(tmux split-window -d -h -p 50 ${ATC_DIRECTOR_PANE:+-t "$ATC_DIRECTOR_PANE"} -P -F '#{pane_id}' "$inner")"
+                fi
+                printf '%s' "$new_pane_id" > "$sup_pane_file"
+                ;;
+        esac
         exec true
     fi
 
