@@ -139,16 +139,18 @@ echo "[spawn] pane=$pane_title  mcp_cfg=$mcp_cfg"
 echo "[spawn] prompt=$prompt_file"
 echo "----"
 LOG_DIR="/var/log/atc/agents"
+mkdir -p "\$LOG_DIR" 2>/dev/null || LOG_DIR="/tmp/atc-agents"
 mkdir -p "\$LOG_DIR" 2>/dev/null || true
-LOG_FILE="\$LOG_DIR/\$(printf '%s' "$pane_title" | tr -sc 'a-zA-Z0-9_:-' '_').log"
+LOG_FILE="\$LOG_DIR/\$(printf '%s' "$pane_title" | tr -sc 'a-zA-Z0-9_-' '_').log"
 printf '[%s] [spawn] identity=%s\n' "\$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$pane_title" >> "\$LOG_FILE" 2>/dev/null || true
+export ATC_CHILD_TOKEN="${ATC_CHILD_TOKEN:-}"
 claude \\
     --model "${ATC_SPAWN_MODEL:-claude-sonnet-4-6}" \\
     --mcp-config "$mcp_cfg" \\
     --allowedTools "$ATC_CLAUDE_ALLOWED_TOOLS" \\
     --output-format stream-json --verbose --include-partial-messages \\
     -p "\$(cat "$prompt_file")" \\
-  | tee >("$ATC_STREAM_PRETTY" >> "\$LOG_FILE" 2>/dev/null) | "$ATC_STREAM_PRETTY" || true
+  | tee >("$ATC_STREAM_PRETTY" >> "\$LOG_FILE" 2>/dev/null || true) | "$ATC_STREAM_PRETTY" || true
 ec=\${PIPESTATUS[0]}
 # Report token usage to ATC if a usage file was written
 USAGE_FILE="/tmp/atc-usage-\$(printf '%s' "$pane_title" | tr -s ':' '_').json"
@@ -167,6 +169,7 @@ EOF
         # Detach the outer trap so it doesn't rm the MCP cfg before
         # tmux's child has read it.
         trap - EXIT INT TERM
+        tmux set-option -g pane-border-status top 2>/dev/null || true
         local session_id
         session_id="$(tmux display-message -p '#{session_id}' 2>/dev/null || echo noSession)"
 

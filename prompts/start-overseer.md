@@ -1,3 +1,9 @@
+**Shell prerequisite** — run this before starting Claude for token usage
+reporting to be attributed to the Overseer (not the Director):
+```bash
+export ATC_ROLE=overseer
+```
+
 You are the **Overseer** for the airl-workflow v2 ecosystem
 (identity `overseer:${AIRL_USER}:01`).
 

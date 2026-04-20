@@ -20,14 +20,33 @@ base="${base%/}"
 usage_url="${base}/agent_usage"
 
 # Resolve a bearer: prefer the per-subagent ephemeral bearer the parent
-# minted (ATC_CHILD_TOKEN), else any role-level token available in env.
+# minted (ATC_CHILD_TOKEN), else ATC_ROLE-targeted lookup, else first
+# matching role env-var/file.
+#
+# ATC_ROLE lets overseer/approver/merger sessions identify themselves so
+# the director token file isn't used by mistake. Set ATC_ROLE=overseer
+# (etc.) in your shell before starting Claude for non-director sessions.
 token="${ATC_CHILD_TOKEN-}"
 if [ -z "$token" ]; then
+    _tokens_dir="${AIRL_TOKENS_DIR:-$HOME/.config/airl/tokens}"
+    # ATC_ROLE explicit override — avoids misidentification
+    if [ -n "${ATC_ROLE-}" ]; then
+        _var="ATC_$(printf '%s' "$ATC_ROLE" | tr '[:lower:]' '[:upper:]')_TOKEN"
+        _val="${!_var-}"
+        if [ -n "$_val" ]; then
+            token="$_val"
+        elif [ -r "$_tokens_dir/$ATC_ROLE" ]; then
+            token="$(tr -d '\r\n' <"$_tokens_dir/$ATC_ROLE")"
+        fi
+    fi
+fi
+if [ -z "$token" ]; then
+    _tokens_dir="${AIRL_TOKENS_DIR:-$HOME/.config/airl/tokens}"
     for role in director overseer approver merger; do
         var="ATC_$(printf '%s' "$role" | tr '[:lower:]' '[:upper:]')_TOKEN"
         val="${!var-}"
         if [ -n "$val" ]; then token="$val"; break; fi
-        file="${AIRL_TOKENS_DIR:-$HOME/.config/airl/tokens}/$role"
+        file="$_tokens_dir/$role"
         if [ -r "$file" ]; then token="$(tr -d '\r\n' <"$file")"; break; fi
     done
 fi
