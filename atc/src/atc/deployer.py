@@ -3,14 +3,12 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-import subprocess
 import sys
 
 import asyncpg
 
 logger = logging.getLogger("atc.deployer")
 
-# Map of service name → docker image tag and restart command
 SERVICE_MAP = {
     "atc":           ("atc:latest",           ["atc"]),
     "atc-overseer":  ("atc:latest",           ["atc-overseer"]),
@@ -21,46 +19,53 @@ SERVICE_MAP = {
     "promtail":      ("grafana/promtail:3.0.0", ["promtail"]),
 }
 
-# All atc-* services share the same image built from atc/
 ATC_SERVICES = {"atc", "atc-overseer", "atc-dashboard", "atc-deployer"}
 
-DOCKER      = os.environ.get("DOCKER_BIN", "/usr/local/bin/docker")
-NAS_HOST    = os.environ.get("NAS_HOST", "192.168.0.135")
-POLL_SEC    = int(os.environ.get("DEPLOYER_POLL_SEC", "10"))
-IDENTITY    = os.environ.get("ATC_IDENTITY", "deployer:airl-workflow:nas:01")
-GITEA_URL   = os.environ.get("GITEA_URL", "http://192.168.0.135:8418/MinimumBuilds/airl-workflow.git")
-# GIT_PATH: container-internal path where git sync lands and docker build reads from.
-# When running inside a container, this must be a path visible to the container's
-# filesystem (e.g. /srv/airl-workflow), not the host path the daemon sees.
-GIT_PATH    = os.environ.get("ATC_DEPLOYER_CHECKOUT", "/srv/airl-workflow")
-REPO_PATH   = GIT_PATH  # alias for clarity — same path used for build context
-BUILD_PATH  = os.environ.get("BUILD_PATH", "/tmp/airl-wf-build")
-COMPOSE_FILE = os.environ.get(
-    "COMPOSE_FILE",
-    f"{GIT_PATH}/deploy/docker-compose.yml",
-)
+DOCKER       = os.environ.get("DOCKER_BIN", "/usr/local/bin/docker")
+NAS_HOST     = os.environ.get("NAS_HOST", "192.168.0.135")
+POLL_SEC     = int(os.environ.get("DEPLOYER_POLL_SEC", "10"))
+IDENTITY     = os.environ.get("ATC_IDENTITY", "deployer:airl-workflow:nas:01")
+GITEA_URL    = os.environ.get("GITEA_URL", "http://192.168.0.135:8418/MinimumBuilds/airl-workflow.git")
+GIT_PATH     = os.environ.get("ATC_DEPLOYER_CHECKOUT", "/srv/airl-workflow")
+REPO_PATH    = GIT_PATH
+BUILD_PATH   = os.environ.get("BUILD_PATH", "/tmp/airl-wf-build")
+COMPOSE_FILE = os.environ.get("COMPOSE_FILE", f"{GIT_PATH}/deploy/docker-compose.yml")
 COMPOSE_BIN  = os.environ.get("COMPOSE_BIN", "/usr/local/bin/docker-compose")
+
+HEARTBEAT_SEC = 30
 
 _SELF_RECREATE = False
 
 
-def _docker(cmd_args: list[str]) -> tuple[int, str]:
-    """Run a docker command. Returns (exit_code, output)."""
-    result = subprocess.run(
-        [DOCKER] + cmd_args,
-        capture_output=True, text=True, timeout=900,
-    )
-    return result.returncode, (result.stdout + result.stderr).strip()
+async def _run(cmd: list[str], timeout: int = 900, extra_env: dict | None = None) -> tuple[int, str]:
+    """Run a command asynchronously without blocking the event loop."""
+    env = {**os.environ, **(extra_env or {})}
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            env=env,
+        )
+        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        return proc.returncode, (stdout + stderr).decode(errors="replace").strip()
+    except asyncio.TimeoutError:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+        return 1, f"[timeout after {timeout}s]"
+    except Exception as exc:
+        return 1, str(exc)
 
 
-def _git_sync() -> tuple[int, str]:
-    """Pull latest code into GIT_PATH (container-internal). Returns (exit_code, output)."""
+async def _docker(cmd_args: list[str]) -> tuple[int, str]:
+    return await _run([DOCKER] + cmd_args, timeout=900)
+
+
+async def _git_sync() -> tuple[int, str]:
     import shutil
-    # Disable terminal credential prompting — container has no TTY.
-    # GIT_CONFIG_COUNT/KEY/VALUE bypasses the safe.directory ownership check
-    # when the container user (atc) differs from the volume mount owner.
     git_env = {
-        **os.environ,
         "GIT_TERMINAL_PROMPT": "0",
         "GIT_CONFIG_COUNT": "1",
         "GIT_CONFIG_KEY_0": "safe.directory",
@@ -68,82 +73,55 @@ def _git_sync() -> tuple[int, str]:
     }
     git_dir = os.path.join(GIT_PATH, ".git")
     if os.path.isdir(git_dir):
-        result = subprocess.run(
+        code, out = await _run(
             ["git", "-C", GIT_PATH, "fetch", "--depth=1", "origin", "main"],
-            capture_output=True, text=True, timeout=120, env=git_env,
+            timeout=120, extra_env=git_env,
         )
-        if result.returncode == 0:
-            result = subprocess.run(
+        if code == 0:
+            code, out2 = await _run(
                 ["git", "-C", GIT_PATH, "reset", "--hard", "origin/main"],
-                capture_output=True, text=True, timeout=120, env=git_env,
+                timeout=120, extra_env=git_env,
             )
+            out = out + "\n" + out2
     else:
         shutil.rmtree(GIT_PATH, ignore_errors=True)
-        result = subprocess.run(
+        code, out = await _run(
             ["git", "clone", "--depth=1", GITEA_URL, GIT_PATH],
-            capture_output=True, text=True, timeout=120, env=git_env,
+            timeout=120, extra_env=git_env,
         )
-    return result.returncode, (result.stdout + result.stderr).strip()
+    return code, out
 
 
-def _compose_up(services: list[str]) -> tuple[int, str]:
-    """Recreate compose-managed containers with the current image."""
-    result = subprocess.run(
+async def _compose_up(services: list[str]) -> tuple[int, str]:
+    return await _run(
         [COMPOSE_BIN, "-f", COMPOSE_FILE, "up", "-d", "--no-build"] + services,
-        capture_output=True, text=True, timeout=120,
+        timeout=120,
     )
-    return result.returncode, (result.stdout + result.stderr).strip()
 
 
 def _recreate_deployer() -> None:
-    """Stop, rm, and re-run atc-deployer so it picks up the new image."""
-    _docker(["stop", "atc-deployer"])
-    _docker(["rm", "atc-deployer"])
-    _docker([
-        "run", "-d",
-        "--name", "atc-deployer",
-        "--restart", "unless-stopped",
-        "--network", "host",
-        "--user", "root",
-        "-e", f"ATC_DB_URL={os.environ.get('ATC_DB_URL', 'postgresql://atc:atcpassword@127.0.0.1:5433/atc')}",
-        "-e", f"DOCKER_BIN={DOCKER}",
-        "-e", f"REPO_PATH={REPO_PATH}",
-        "-e", f"GITEA_URL={GITEA_URL}",
-        "-e", f"BUILD_PATH={BUILD_PATH}",
-        "-e", f"COMPOSE_FILE={COMPOSE_FILE}",
-        "-e", f"COMPOSE_BIN={COMPOSE_BIN}",
-        "-e", f"DEPLOYER_POLL_SEC={str(POLL_SEC)}",
-        "-e", f"ATC_IDENTITY={IDENTITY}",
-        "-e", f"GIT_TERMINAL_PROMPT=0",
-        "-e", f"GIT_CONFIG_COUNT=1",
-        "-e", f"GIT_CONFIG_KEY_0=safe.directory",
-        "-e", f"GIT_CONFIG_VALUE_0={GIT_PATH}",
-        "-v", f"{DOCKER}:{DOCKER}:ro",
-        "-v", "/var/run/docker.sock:/var/run/docker.sock",
-        "-v", f"{COMPOSE_BIN}:{COMPOSE_BIN}:ro",
-        "-v", f"{REPO_PATH}:{REPO_PATH}:ro",
-        "atc:0.1.0", "atc-deployer",
-    ])
-    # New container is running; this process exits cleanly
+    # `docker stop <self>` kills this process before rm/run can execute, and
+    # marks the container "explicitly stopped" so restart:unless-stopped won't
+    # revive it. Exiting cleanly instead lets the compose restart policy
+    # restart the container with the freshly-tagged atc:0.1.0 image.
+    logger.info("Self-update: exiting so restart:unless-stopped picks up new image")
     sys.exit(0)
 
 
-def _deploy(targets: list[str]) -> tuple[int, str]:
-    """Build and restart the requested targets. Returns (exit_code, log)."""
+async def _deploy(targets: list[str]) -> tuple[int, str]:
     log_lines: list[str] = []
 
-    code, out = _git_sync()
+    code, out = await _git_sync()
     log_lines.append(f"[git sync] exit={code}\n{out}")
     if code != 0:
         return code, "\n".join(log_lines)
 
-    # Determine if we need an atc image rebuild
-    atc_targets = [t for t in targets if t in ATC_SERVICES]
+    atc_targets   = [t for t in targets if t in ATC_SERVICES]
     other_targets = [t for t in targets if t not in ATC_SERVICES]
 
     if atc_targets:
         logger.info("Building atc image for targets: %s", atc_targets)
-        code, out = _docker([
+        code, out = await _docker([
             "build", "-t", "atc:latest",
             "-f", f"{REPO_PATH}/atc/Dockerfile",
             f"{REPO_PATH}/atc/"
@@ -152,24 +130,21 @@ def _deploy(targets: list[str]) -> tuple[int, str]:
         if code != 0:
             return code, "\n".join(log_lines)
 
-        # Also tag as atc:0.1.0 (used by compose-managed containers)
-        _docker(["tag", "atc:latest", "atc:0.1.0"])
+        await _docker(["tag", "atc:latest", "atc:0.1.0"])
 
-        # Recreate compose-managed containers (atc, atc-overseer, atc-dashboard)
         compose_targets = [t for t in atc_targets if t != "atc-deployer"]
         if compose_targets:
-            code, out = _compose_up(compose_targets)
+            code, out = await _compose_up(compose_targets)
             log_lines.append(f"[compose up {' '.join(compose_targets)}] exit={code}\n{out}")
             if code != 0:
                 return code, "\n".join(log_lines)
 
-        # Flag self-recreation (must happen AFTER DB update in run())
         if "atc-deployer" in atc_targets:
             global _SELF_RECREATE
             _SELF_RECREATE = True
 
     for svc in other_targets:
-        code, out = _docker(["restart", svc])
+        code, out = await _docker(["restart", svc])
         log_lines.append(f"[restart {svc}] exit={code}\n{out}")
         if code != 0:
             return code, "\n".join(log_lines)
@@ -177,9 +152,21 @@ def _deploy(targets: list[str]) -> tuple[int, str]:
     return 0, "\n".join(log_lines)
 
 
+async def _heartbeat_loop(pool: asyncpg.Pool) -> None:
+    """Runs every HEARTBEAT_SEC independently of deploy work."""
+    while True:
+        await asyncio.sleep(HEARTBEAT_SEC)
+        try:
+            async with pool.acquire() as conn:
+                await conn.execute(
+                    "UPDATE agents SET heartbeat_at=now(), updated_at=now() WHERE identity=$1",
+                    IDENTITY,
+                )
+        except Exception as exc:
+            logger.warning("Heartbeat failed: %s", exc)
+
+
 async def run(pool: asyncpg.Pool) -> None:
-    """Main polling loop."""
-    # Register deployer agent
     async with pool.acquire() as conn:
         try:
             await conn.execute(
@@ -194,17 +181,13 @@ async def run(pool: asyncpg.Pool) -> None:
         except Exception as exc:
             logger.warning("Could not register deployer agent: %s", exc)
 
+    asyncio.create_task(_heartbeat_loop(pool))
+
     logger.info("atc-deployer started, polling every %ds", POLL_SEC)
 
     while True:
         try:
             async with pool.acquire() as conn:
-                # Heartbeat
-                await conn.execute(
-                    "UPDATE agents SET heartbeat_at=now(), updated_at=now() WHERE identity=$1",
-                    IDENTITY,
-                )
-                # Claim oldest pending row
                 row = await conn.fetchrow(
                     """
                     UPDATE deploy_requests
@@ -224,7 +207,7 @@ async def run(pool: asyncpg.Pool) -> None:
             if row:
                 targets = list(row["targets"])
                 logger.info("Claimed deploy id=%d targets=%s", row["id"], targets)
-                exit_code, log_excerpt = _deploy(targets)
+                exit_code, log_excerpt = await _deploy(targets)
                 status = "completed" if exit_code == 0 else "failed"
                 logger.info("Deploy id=%d finished: %s (exit=%d)", row["id"], status, exit_code)
 
@@ -240,7 +223,7 @@ async def run(pool: asyncpg.Pool) -> None:
                     )
                 if _SELF_RECREATE:
                     logger.info("Self-recreating atc-deployer with new image")
-                    _recreate_deployer()  # calls sys.exit(0)
+                    _recreate_deployer()
         except Exception as exc:
             logger.exception("Deployer loop error: %s", exc)
 
