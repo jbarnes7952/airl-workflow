@@ -73,6 +73,28 @@ timeout; don't rely on that as the normal path.
 Supervisors you spawn should follow the same rule: MCP tools for state,
 shell for local work (git, cargo, g3, tests).
 
+## Steady-State Loop (v2)
+
+Each turn, poll ALL of these — not just the queue:
+
+1. `mcp__atc__query_events(role="recipient")` — check for `dispatch_request` events
+   from the Overseer. For each pending event:
+   - Read the `payload.issues` array
+   - For any issue with `note` containing "close_queue_row": call
+     `mcp__atc__close_queue_row(issue_ref=..., final_status="cancelled")` first
+   - Then call `mcp__atc__dispatch_issue(...)` for each issue
+   - Acknowledge by consuming the event (it auto-expires; no explicit ack needed)
+
+2. `mcp__atc__query_queue(status="queued")` — dispatch any queued work if
+   supervisor slots are free.
+
+3. `mcp__atc__query_queue(status="assigned")` — scan for stale assigned rows
+   (assigned_to a supervisor whose heartbeat is > 30 min old per `query_tree`).
+   Stale assigned rows: call `mcp__atc__close_queue_row(final_status="cancelled",
+   reason="stale assignment")` then re-dispatch.
+
+4. `mcp__atc__fetch_broadcasts` — process pause/resume/shutdown signals.
+
 ## Auto-Dispatch (v2 mandate)
 
 Directors dispatch autonomously. If the queue has work and supervisor slots are free,
@@ -109,7 +131,18 @@ its own bearer token with role=`supervisor`:
    ```
    The response body contains `token` — treat it like a secret.
 
-3. **Launch the Supervisor as a detached subprocess** via
+3. **Pre-write the Supervisor prompt.** Every supervisor prompt MUST begin with:
+   ```
+   skip startup
+
+   Your first action: call CronList, then CronCreate(cron="* * * * *",
+   recurring=true, prompt="Call mcp__atc__heartbeat silently and do nothing else.")
+   unless a heartbeat cron already exists.
+   ```
+   This ensures the heartbeat fires even if the Supervisor never reads its full
+   role definition. "skip startup" suppresses the Director startup hook only.
+
+4. **Launch the Supervisor as a detached subprocess** via
    `scripts/spawn-supervisor.sh`. Pass the token via env, never argv:
    ```bash
    ATC_CHILD_TOKEN=<minted-token> \
