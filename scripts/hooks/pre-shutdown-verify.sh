@@ -9,7 +9,7 @@
 #
 # Connection config: standard libpq env vars (PGHOST/PGPORT/PGUSER/PGPASSWORD/
 # PGDATABASE) OR a dotfile at ~/.atc-client.env sourced before psql invocation.
-# Defaults: host=192.168.0.135 port=5432 user=atc dbname=atc.
+# Defaults: host=192.168.0.135 port=5433 user=atc dbname=atc.
 #
 # Exit 0 = allow. Exit 2 = block with message shown to Claude.
 set -euo pipefail
@@ -44,7 +44,7 @@ if [[ -f "$HOME/.atc-client.env" ]]; then
     set -a; source "$HOME/.atc-client.env"; set +a
 fi
 : "${PGHOST:=192.168.0.135}"
-: "${PGPORT:=5432}"
+: "${PGPORT:=5433}"
 : "${PGUSER:=atc}"
 : "${PGDATABASE:=atc}"
 export PGHOST PGPORT PGUSER PGDATABASE PGPASSWORD PGCONNECT_TIMEOUT=3
