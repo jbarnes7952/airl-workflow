@@ -92,6 +92,7 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       - /usr/local/bin/docker:/usr/local/bin/docker:ro
       - /usr/local/bin/docker-compose:/usr/local/bin/docker-compose:ro
+      - /volume1/docker/atc:/volume1/docker/atc:ro
       - /volume1/docker/airl-workflow:/srv/airl-workflow
     environment:
       ATC_DEPLOYER_CHECKOUT: /srv/airl-workflow
