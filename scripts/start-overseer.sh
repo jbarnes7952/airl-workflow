@@ -51,6 +51,10 @@ trap 'rm -rf "$MCP_CFG_DIR"' EXIT
 
 cd "$REPO"
 
+# ATC_ROLE ensures the Stop hook (post-agent-report-usage.sh) resolves
+# the overseer bearer rather than falling through to the director token.
+export ATC_ROLE=overseer
+
 echo "start-overseer: AIRL_USER=${AIRL_USER} AIRL_HOST=${AIRL_HOST}"
 echo "start-overseer: MCP config: $MCP_CFG (ephemeral)"
 echo "start-overseer: launching Claude session with prompt ${PROMPT_FILE#${REPO}/}"
