@@ -70,9 +70,14 @@ def _git_sync() -> tuple[int, str]:
     git_dir = os.path.join(GIT_PATH, ".git")
     if os.path.isdir(git_dir):
         result = subprocess.run(
-            ["git", "-C", GIT_PATH, "pull", "--ff-only"],
+            ["git", "-C", GIT_PATH, "fetch", "--depth=1", "origin", "main"],
             capture_output=True, text=True, timeout=120, env=git_env,
         )
+        if result.returncode == 0:
+            result = subprocess.run(
+                ["git", "-C", GIT_PATH, "reset", "--hard", "origin/main"],
+                capture_output=True, text=True, timeout=120, env=git_env,
+            )
     else:
         shutil.rmtree(GIT_PATH, ignore_errors=True)
         result = subprocess.run(
@@ -110,6 +115,10 @@ def _recreate_deployer() -> None:
         "-e", f"COMPOSE_BIN={COMPOSE_BIN}",
         "-e", f"DEPLOYER_POLL_SEC={str(POLL_SEC)}",
         "-e", f"ATC_IDENTITY={IDENTITY}",
+        "-e", f"GIT_TERMINAL_PROMPT=0",
+        "-e", f"GIT_CONFIG_COUNT=1",
+        "-e", f"GIT_CONFIG_KEY_0=safe.directory",
+        "-e", f"GIT_CONFIG_VALUE_0={GIT_PATH}",
         "-v", f"{DOCKER}:{DOCKER}:ro",
         "-v", "/var/run/docker.sock:/var/run/docker.sock",
         "-v", f"{COMPOSE_BIN}:{COMPOSE_BIN}:ro",
