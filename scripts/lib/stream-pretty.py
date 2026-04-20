@@ -16,6 +16,17 @@ import sys
 from typing import Any
 
 
+_COLOR = sys.stdout.isatty()
+_C = {
+    "reset":  "\033[0m"  if _COLOR else "",
+    "dim":    "\033[2m"  if _COLOR else "",
+    "cyan":   "\033[36m" if _COLOR else "",
+    "green":  "\033[32m" if _COLOR else "",
+    "red":    "\033[31m" if _COLOR else "",
+    "yellow": "\033[33m" if _COLOR else "",
+    "bold":   "\033[1m"  if _COLOR else "",
+}
+
 CLIP = 240  # max chars per emitted line body
 
 
@@ -40,7 +51,7 @@ def handle(evt: dict[str, Any]) -> None:
     if t == "system":
         sub = evt.get("subtype")
         if sub == "init":
-            print(f"[init] session={evt.get('session_id', '?')[:8]} "
+            print(f"{_C['bold']}[init]{_C['reset']} session={evt.get('session_id', '?')[:8]} "
                   f"cwd={evt.get('cwd', '?')}", flush=True)
         # hook_started / hook_response: silently dropped
         return
@@ -56,11 +67,11 @@ def handle(evt: dict[str, Any]) -> None:
             elif btype == "tool_use":
                 name = block.get("name", "?")
                 args = block.get("input", {}) or {}
-                print(f"  → {name}({fmt_args(args)})", flush=True)
+                print(f"  {_C['cyan']}→ {name}({fmt_args(args)}){_C['reset']}", flush=True)
             elif btype == "thinking":
                 txt = block.get("thinking", "").strip()
                 if txt:
-                    print(f"  [think] {clip(txt)}", flush=True)
+                    print(f"  {_C['dim']}[think] {clip(txt)}{_C['reset']}", flush=True)
         return
 
     if t == "user":
@@ -77,8 +88,10 @@ def handle(evt: dict[str, Any]) -> None:
                     )
                 elif body is None:
                     body = ""
-                err_marker = " (error)" if block.get("is_error") else ""
-                print(f"  ← result{err_marker}: {clip(str(body))}", flush=True)
+                is_err = block.get("is_error")
+                err_marker = " (error)" if is_err else ""
+                color = _C["red"] if is_err else _C["green"]
+                print(f"  {color}← result{err_marker}: {clip(str(body))}{_C['reset']}", flush=True)
         return
 
     if t == "result":
@@ -96,7 +109,7 @@ def handle(evt: dict[str, Any]) -> None:
             parts.append(f"cache_read={cache_r}")
         if cache_w:
             parts.append(f"cache_write={cache_w}")
-        print(" ".join(parts), flush=True)
+        print(f"{_C['bold']}{_C['green']}" + " ".join(parts) + _C["reset"], flush=True)
 
         # Write usage to a temp file so callers can report to ATC
         import os, pathlib
@@ -125,12 +138,12 @@ def main() -> int:
         try:
             evt = json.loads(raw)
         except json.JSONDecodeError:
-            print(f"[raw] {clip(raw)}", flush=True)
+            print(f"{_C['yellow']}[raw] {clip(raw)}{_C['reset']}", flush=True)
             continue
         try:
             handle(evt)
         except Exception as exc:  # noqa: BLE001
-            print(f"[filter-err] {exc}: {clip(raw)}", flush=True)
+            print(f"{_C['yellow']}[filter-err] {exc}: {clip(raw)}{_C['reset']}", flush=True)
     return 0
 
 

@@ -148,7 +148,7 @@ claude \\
     --allowedTools "$ATC_CLAUDE_ALLOWED_TOOLS" \\
     --output-format stream-json --verbose --include-partial-messages \\
     -p "\$(cat "$prompt_file")" \\
-  | "$ATC_STREAM_PRETTY" | tee -a "\$LOG_FILE" 2>/dev/null || true
+  | tee >("$ATC_STREAM_PRETTY" >> "\$LOG_FILE" 2>/dev/null) | "$ATC_STREAM_PRETTY" || true
 ec=\${PIPESTATUS[0]}
 # Report token usage to ATC if a usage file was written
 USAGE_FILE="/tmp/atc-usage-\$(printf '%s' "$pane_title" | tr -s ':' '_').json"
