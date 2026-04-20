@@ -22,14 +22,14 @@ The Director spawns a Researcher when the requirement is cross-repo, ambiguous, 
 
 ```
 Director spawns Researcher
-  → Director: register-researcher.sh
+  → Director: mcp__atc__register_researcher (see agents/director-v2.md)
   → Director sends requirement via SendMessage
     → Researcher: reads requirement
     → Researcher: analyses ecosystem (read-only)
     → Researcher: writes artifact via research.sh
     → Researcher: SendMessage to Director (artifact path + summary)
   → Director: reads artifact, acts on outcome
-  → Director: unregister-researcher.sh
+  → Director: mcp__atc__unregister_researcher
   → Director: SendMessage shutdown to Researcher
 ```
 
@@ -42,8 +42,8 @@ The Researcher may read (never write) the following:
 | `~/repos/AIRL/ECOSYSTEM.md` | Read — primary repo catalog and capability map |
 | Any repo's `CLAUDE.md` / `AGENTS.md` | Read — per-repo conventions and constraints |
 | Any repo's source files | Read — for API surface and impact analysis |
-| Workflow DB state | `bash scripts/query.sh issue-queue` — avoid duplicating in-flight work |
-| Workflow DB state | `bash scripts/query.sh active-workers` — know what's currently running |
+| Workflow DB state | `mcp__atc__query_queue` — avoid duplicating in-flight work (see `agents/director-v2.md`) |
+| Workflow DB state | `mcp__atc__query_tree` — know what's currently running (see `agents/director-v2.md`) |
 
 ## Write Access
 
@@ -63,7 +63,7 @@ No other writes are permitted. The Researcher never creates issues, dispatches w
 
 ### Step 2: Survey the ecosystem
 - Read `~/repos/AIRL/ECOSYSTEM.md` fully — capability map, dependency graph, merge authority table
-- Check `bash scripts/query.sh issue-queue` and `query.sh active-workers` for in-flight work that might overlap
+- Check `mcp__atc__query_queue` and `mcp__atc__query_tree` for in-flight work that might overlap (see `agents/director-v2.md`)
 
 ### Step 3: Identify affected repos
 For each area of the requirement:

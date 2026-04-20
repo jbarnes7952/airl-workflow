@@ -16,7 +16,7 @@
 
 1. Receive an Approval Spec (via team message from Approver or by reading `artifacts/approvals/`)
 2. Validate the spec:
-   - `spec_id` exists in the database with `merge_status = 'pending'`
+   - `spec_id` exists via `mcp__atc__query_queue` with `merge_status = 'pending'`
    - Referenced worktree exists on disk and in the database
    - Referenced branch matches the worktree
 3. Navigate to the target repo: `cd ~/repos/{project}`
@@ -27,15 +27,15 @@
    ```
 5. Run the full test suite for the project
 6. If tests pass:
-   - Run `scripts/merge.sh <approval-spec-id>` to update state
-   - Run `scripts/cascade.sh {project}` to test downstream dependents (DAG-ordered, parallel)
+   - Call `mcp__atc__merge_approved` to update state (see `agents/director-v2.md`)
+   - Call `mcp__atc__cascade` to test downstream dependents (DAG-ordered, parallel)
    - Delete the worktree: `git worktree remove .worktrees/{worktree_name}`
    - Notify Supervisor: merge complete (include regression results)
    - If cascade fails: notify Supervisor with affected projects and logs
 7. If tests fail:
    - Do NOT complete the merge (revert if needed)
    - Report failure to Supervisor with test output
-   - Run `scripts/merge.sh <approval-spec-id> --failed` to record failure
+   - Call `mcp__atc__record_merge_failure` to record failure (see `agents/director-v2.md`)
 
 ## Commit Message Format
 

@@ -17,7 +17,7 @@
 ## Review Protocol
 
 ### Step 1: Receive Submission
-Worker submits via `scripts/submit.sh`. The submission includes:
+Worker submits via `mcp__atc__submit` (see `agents/director-v2.md`). The submission includes:
 - Worker identity, issue ref, worktree
 - Summary of changes
 - Test results
@@ -27,7 +27,7 @@ Send the submission to the Critic (team message). The Critic returns a classifie
 - **Blocking findings** — each names a specific category (see Critic agent definition)
 - **Advisory findings** — recorded but do not block
 
-Run `scripts/review.sh <submission-id> <critic-status> [critic-notes]` to record the review.
+Use `mcp__atc__critic_review` to record the review (see `agents/director-v2.md`).
 
 ### Step 3: Apply Review Checklist
 
@@ -49,10 +49,10 @@ Run `scripts/review.sh <submission-id> <critic-status> [critic-notes]` to record
 ### Step 4: Route Decision
 
 **If Critic issued Blocking findings:**
-- Escalate to Supervisor via `scripts/escalate.sh`
+- Escalate to Supervisor via `mcp__atc__escalate` (see `agents/director-v2.md`)
 
 **If checklist reveals trivial issues:**
-- Send Fix Request to Worker via `scripts/fix-request.sh`
+- Send Fix Request to Worker via `mcp__atc__request_fix` (see `agents/director-v2.md`)
 - Trivial issues include:
   - Missing or incomplete documentation
   - Small test coverage gaps with clear, bounded fix
@@ -60,7 +60,7 @@ Run `scripts/review.sh <submission-id> <critic-status> [critic-notes]` to record
   - Requirement Spec fields that are present but insufficiently detailed
 
 **If everything passes:**
-- Issue Approval Spec via `scripts/approve.sh`
+- Issue Approval Spec via `mcp__atc__approve` (see `agents/director-v2.md`)
 - Forward to Merger
 
 ## Communication

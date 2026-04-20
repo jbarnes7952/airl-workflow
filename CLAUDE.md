@@ -13,26 +13,12 @@ Multi-agent workflow orchestration for the AIRL project ecosystem. Five Claude C
 
 ## Quick Reference
 
-```bash
-# Initialize/reset database
-bash scripts/init-db.sh
-
-# Dispatch an issue to a Worker
-bash scripts/dispatch.sh <project> <issue-ref> <title> [priority]
-
-# Worker submits completed work
-bash scripts/submit.sh <worker-id> <issue-ref> <summary> <test-results>
-
-# Merger squash-merges a worktree
-bash scripts/merge.sh <approval-spec-id>
-
-# Query workflow state
-bash scripts/query.sh <command> [args...]
-```
+All workflow operations use ATC MCP tools. See `agents/director-v2.md` for
+the complete v1→v2 tool mapping.
 
 ## Architecture
 
-- **State:** SQLite database at `db/workflow.db` (schema in `db/schema.sql`)
+- **State:** PostgreSQL via ATC MCP server (192.168.0.135:8765)
 - **Agents:** AGENTS.md definitions in `agents/` — one per role
 - **Scripts:** Workflow operations in `scripts/` — thin wrappers around sqlite3 + file generation
 - **Templates:** Canonical document formats in `templates/`
@@ -40,14 +26,14 @@ bash scripts/query.sh <command> [args...]
 
 ## Director Startup
 
-At the start of every Director session, register before doing any other work:
+At the start of every Director session, run the v2 startup protocol:
+1. `mcp__atc__health_check`
+2. `mcp__atc__register_director`
+3. `mcp__atc__register_with_overseer`
+4. `TeamCreate(team_name: "${AIRL_HOST}-${DIRECTOR_TAG}")`
+5. `CronCreate` for heartbeat
 
-```bash
-bash scripts/register-director.sh director:workflow:${AIRL_USER}:01
-export DIRECTOR_ID="director:workflow:${AIRL_USER}:01"
-```
-
-At session end: `bash scripts/unregister-director.sh $DIRECTOR_ID`
+See `agents/director-v2.md` for full details.
 
 ## Conventions
 

@@ -66,7 +66,7 @@ The Director reads the spec, asks clarifying questions, decomposes into issues, 
 ## Workflow
 
 1. **Intake** — User gives Director a spec. Director clarifies, decomposes into per-repo issues.
-2. **Dispatch** — `scripts/dispatch.sh` records state. Director spawns a Supervisor per repo.
+2. **Dispatch** — `mcp__atc__dispatch_issue` records state. Director spawns a Supervisor per repo.
 3. **Parallelize** — Supervisor analyzes issue dependencies, spawns parallel Workers where possible.
 4. **Implement** — Workers create git worktrees, implement, test, report to Supervisor.
 5. **Review** — Supervisor spawns Critic. Trivial fixes handled internally (max 2 cycles).
@@ -78,7 +78,7 @@ The Director reads the spec, asks clarifying questions, decomposes into issues, 
 ## State
 
 - **Ecosystem registry:** `~/repos/AIRL/ECOSYSTEM.md` (canonical — dependency graph, capability map, merge authority)
-- **Database:** `db/workflow.db` (SQLite, schema in `db/schema.sql`)
+- **Database:** ATC Postgres (192.168.0.135:8765)
 - **Artifacts:** Generated specs, submissions, reviews, approvals in `artifacts/` (gitignored)
 - **Agent definitions:**
   - `agents/director.md` — Director system prompt
@@ -88,26 +88,7 @@ The Director reads the spec, asks clarifying questions, decomposes into issues, 
 
 ## Scripts
 
-| Script | Used By | Purpose |
-|--------|---------|---------|
-| `scripts/init-db.sh` | Director | Initialize/reset database |
-| `scripts/intake.sh` | Director | Store spec artifact and create issues |
-| `scripts/dispatch.sh` | Director | Assign issue to a Worker |
-| `scripts/submit.sh` | Director | Record Supervisor submission |
-| `scripts/review.sh` | Director | Record Critic review results |
-| `scripts/approve.sh` | Director | Issue Approval Spec |
-| `scripts/merge.sh` | Director | Update state after merge |
-| `scripts/fix-request.sh` | Director | Return trivial issues to Supervisor |
-| `scripts/escalate.sh` | Director | Escalate to user |
-| `scripts/req-spec.sh` | Director | Record cross-repo Requirement Spec |
-| `scripts/unblock.sh` | Director | Resolve dependency, re-spawn Supervisor |
-| `scripts/version-bump.sh` | Director | Bump semver after merge |
-| `scripts/cascade.sh` | Director | DAG-ordered parallel rebuild/retest of downstream repos |
-| `scripts/validate-deps.sh` | Director | Check ecosystem-deps.json for cycles and missing repos |
-| `scripts/regression-check.sh` | (compat) | Thin wrapper around cascade.sh |
-| `scripts/verify-g3.sh` | Director | Check g3 compiler availability |
-| `scripts/query.sh` | Any | Query workflow state |
-| `scripts/audit-log.sh` | All scripts | Record audit trail entries |
+See `agents/director-v2.md` for the v2 MCP tool reference.
 
 ## Build Constraints
 

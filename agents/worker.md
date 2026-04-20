@@ -7,9 +7,7 @@
 
 On startup and after completing each task, check the issue queue for assignments:
 
-```bash
-bash ~/repos/airl-workflow/scripts/query.sh issue-queue
-```
+Use `mcp__atc__query_queue` to see your assigned issue (see `agents/director-v2.md`).
 
 If an issue is `assigned` to your identity (e.g., `worker:airtraffic:01`), that is your current task. Read the spec artifact linked in `artifacts/specs/` for full context, then begin the worktree protocol below.
 
@@ -130,7 +128,7 @@ On success, only read the summary line(s). On failure, read the tail for diagnos
 
 When you identify a change needed in another repo:
 1. Do NOT make the change directly
-2. Run `scripts/req-spec.sh` to create a formal Requirement Spec
+2. Use `mcp__atc__open_mr` to create a formal Requirement Spec (see `agents/director-v2.md`)
 3. Submit the spec to the Approver for review
 4. If the spec blocks your current work, your status will be set to `blocked`
 5. Wait for the Supervisor to send an unblock signal when the dependency resolves

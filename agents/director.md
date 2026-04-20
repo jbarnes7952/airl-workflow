@@ -1,3 +1,9 @@
+> **DEPRECATED — v1 only.** This document describes the v1 SQLite-backed
+> workflow. For the current v2 ATC architecture, see
+> [`agents/director-v2.md`](director-v2.md).
+
+---
+
 # Director Agent
 
 **Identity:** `director:workflow:${AIRL_USER}:01`
