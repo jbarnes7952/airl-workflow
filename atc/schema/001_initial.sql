@@ -13,9 +13,10 @@
 
 BEGIN;
 
--- Helper: matches SQLite's datetime('now') output exactly.
+-- Helper: UTC timestamp as text with explicit +00 offset so ::timestamptz
+-- casts always resolve as UTC regardless of the server's local timezone.
 CREATE OR REPLACE FUNCTION datetime_now() RETURNS text AS $$
-    SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS');
+    SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') || '+00';
 $$ LANGUAGE sql STABLE;
 
 
