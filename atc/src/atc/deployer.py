@@ -21,6 +21,10 @@ SERVICE_MAP = {
 
 ATC_SERVICES = {"atc", "atc-overseer", "atc-dashboard", "atc-deployer"}
 
+# Targets that need only a git sync — no image build, no container restart.
+# Files are served from a volume mount so they're live after sync.
+WEB_ONLY_TARGETS = {"web"}
+
 DOCKER       = os.environ.get("DOCKER_BIN", "/usr/local/bin/docker")
 NAS_HOST     = os.environ.get("NAS_HOST", "192.168.0.135")
 POLL_SEC     = int(os.environ.get("DEPLOYER_POLL_SEC", "10"))
@@ -116,8 +120,13 @@ async def _deploy(targets: list[str]) -> tuple[int, str]:
     if code != 0:
         return code, "\n".join(log_lines)
 
+    # web-only target: git sync already updated the volume-mounted files, done.
+    if all(t in WEB_ONLY_TARGETS for t in targets):
+        log_lines.append("[web] git sync complete — volume-mounted files live")
+        return 0, "\n".join(log_lines)
+
     atc_targets   = [t for t in targets if t in ATC_SERVICES]
-    other_targets = [t for t in targets if t not in ATC_SERVICES]
+    other_targets = [t for t in targets if t not in ATC_SERVICES and t not in WEB_ONLY_TARGETS]
 
     if atc_targets:
         logger.info("Building atc image for targets: %s", atc_targets)

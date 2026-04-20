@@ -66,6 +66,7 @@ services:
       ATC_DASHBOARD_STATIC: "/app/web"
     volumes:
       - /volume1/docker/atc/logs:/var/log/atc
+      - /volume1/docker/airl-workflow/atc/web:/app/web:ro
     command: ["atc-dashboard"]
     depends_on:
       - atc
