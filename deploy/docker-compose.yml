@@ -145,10 +145,15 @@ services:
     user: "10000:10000"
     volumes:
       - /volume1/docker/grafana/data:/var/lib/grafana
-      - /volume1/docker/grafana/provisioning:/etc/grafana/provisioning:ro
+      # Provisioning shipped from the repo checkout (datasources + dashboard loaders).
+      - /volume1/docker/airl-workflow/deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+      # Dashboard JSON files served to the dashboard loader above.
+      - /volume1/docker/airl-workflow/deploy/grafana/dashboards:/etc/grafana/dashboards:ro
     environment:
       GF_SERVER_HTTP_PORT: "3001"
       GF_AUTH_ANONYMOUS_ENABLED: "true"
       GF_AUTH_ANONYMOUS_ORG_ROLE: "Admin"
+      # Password for the ATC Postgres datasource. Set in atc.env or override here.
+      GRAFANA_PG_PASSWORD: "${PGPASSWORD}"
     depends_on:
       - loki
