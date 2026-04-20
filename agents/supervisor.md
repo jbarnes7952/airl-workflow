@@ -24,6 +24,14 @@ CronCreate(cron="* * * * *", recurring=true,
 
 "skip startup" in your prompt means skip the *Director* startup hook only — it does NOT exempt you from this step. The dashboard marks supervisors **silent** after 90 seconds without a heartbeat. A silent supervisor will be treated as dead and its issues re-dispatched.
 
+## Shutdown Protocol (MANDATORY — do this before your final response)
+
+Before exiting in any session:
+
+1. Call `mcp__atc__unregister_supervisor(identity="<your-identity>")` to mark yourself idle.
+2. If work was completed but not yet submitted, call `mcp__atc__submit` first.
+3. Never exit silently — the Director treats a silent exit as a crash.
+
 ## Responsibilities
 
 1. **Implement or dispatch issues** — work directly for single issues; spawn parallel Workers for multiple independent tasks

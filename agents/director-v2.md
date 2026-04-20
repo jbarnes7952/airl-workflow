@@ -161,8 +161,9 @@ its own bearer token with role=`supervisor`:
    — the Director will be notified when each Supervisor exits without
    blocking other work.
 
-On shutdown (Supervisor done, merged, or reassigning):
-`mcp__atc__unregister_supervisor(identity=...)`.
+**MANDATORY — Supervisor must do this BEFORE their final response:**
+Call `mcp__atc__unregister_supervisor(identity=...)` to mark itself idle.
+Do NOT exit without calling unregister — the Director monitors for silent exits and treats them as crashes.
 
 Worker launches follow the same pattern — Supervisor mints a
 `target_role="worker"` token and calls `scripts/spawn-worker.sh`. See

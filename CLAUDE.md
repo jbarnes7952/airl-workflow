@@ -20,7 +20,7 @@ the complete v1→v2 tool mapping.
 
 - **State:** PostgreSQL via ATC MCP server (192.168.0.135:8765)
 - **Agents:** AGENTS.md definitions in `agents/` — one per role
-- **Scripts:** Workflow operations in `scripts/` — thin wrappers around sqlite3 + file generation
+- **Scripts:** Workflow operations in `scripts/` — v2-era launchers and utilities (spawn-supervisor.sh, gh-*.sh, etc.)
 - **Templates:** Canonical document formats in `templates/`
 - **Artifacts:** Generated specs/reports in `artifacts/` (gitignored)
 
