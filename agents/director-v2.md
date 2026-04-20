@@ -89,7 +89,7 @@ Each turn, poll ALL of these — not just the queue:
    supervisor slots are free.
 
 3. `mcp__atc__query_queue(status="assigned")` — scan for stale assigned rows
-   (assigned_to a supervisor whose heartbeat is > 30 min old per `query_tree`).
+   (assigned_to a supervisor whose heartbeat is > 30 min old per `query_tree`, or supervisor status `idle`/`silent`).
    Stale assigned rows: call `mcp__atc__close_queue_row(final_status="cancelled",
    reason="stale assignment")` then re-dispatch.
 
