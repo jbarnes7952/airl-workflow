@@ -28,8 +28,8 @@ CronCreate(cron="* * * * *", recurring=true,
 
 Before exiting in any session:
 
-1. Call `mcp__atc__unregister_supervisor(identity="<your-identity>")` to mark yourself idle.
-2. If work was completed but not yet submitted, call `mcp__atc__submit` first.
+1. If work was completed but not yet submitted, call `mcp__atc__submit` first.
+2. Call `mcp__atc__unregister_supervisor(identity="<your-identity>")` to mark yourself idle.
 3. Never exit silently — the Director treats a silent exit as a crash.
 
 ## Responsibilities
