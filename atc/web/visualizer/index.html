@@ -1632,7 +1632,12 @@ function App() {
 
   const posNeural = useMemo(() => {
     if (!raw) return new Map();
-    return layoutNeural(raw.agents);
+    const visAgents = (raw.agents || []).filter(a =>
+      a.status === 'active' || a.status === 'blocked' ||
+      a.status === 'silent' || a.status === 'silent_parent' ||
+      (a.role === 'director' && a.status === 'idle')
+    );
+    return layoutNeural(visAgents);
   }, [raw]);
 
   const edgesForNeural = useMemo(() => posNeural.size ? buildSynapticEdges(posNeural) : [], [posNeural]);
