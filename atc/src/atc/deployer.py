@@ -58,7 +58,15 @@ def _git_sync() -> tuple[int, str]:
     """Pull latest code into GIT_PATH (container-internal). Returns (exit_code, output)."""
     import shutil
     # Disable terminal credential prompting — container has no TTY.
-    git_env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    # GIT_CONFIG_COUNT/KEY/VALUE bypasses the safe.directory ownership check
+    # when the container user (atc) differs from the volume mount owner.
+    git_env = {
+        **os.environ,
+        "GIT_TERMINAL_PROMPT": "0",
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "safe.directory",
+        "GIT_CONFIG_VALUE_0": GIT_PATH,
+    }
     git_dir = os.path.join(GIT_PATH, ".git")
     if os.path.isdir(git_dir):
         result = subprocess.run(
@@ -234,7 +242,7 @@ async def run(pool: asyncpg.Pool) -> None:
 async def _main() -> None:
     db_url = os.environ.get(
         "ATC_DB_URL",
-        "postgresql://atc:atcpassword@127.0.0.1:5432/atc",
+        "postgresql://atc:atcpassword@127.0.0.1:5433/atc",
     )
     pool = await asyncpg.create_pool(db_url, min_size=1, max_size=3)
     await run(pool)
