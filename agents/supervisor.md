@@ -13,6 +13,17 @@ export SESSION_SUPERVISOR_ID="supervisor-<your-name>"
 
 Replace `supervisor-<your-name>` with the actual identity you were given (e.g., `supervisor-airl`, `supervisor-cairli-01`). This env var is inherited by hooks running in your process and is safe for concurrent supervisors — each supervisor's env is process-local.
 
+Next, start a heartbeat cron so the ATC dashboard doesn't mark you silent between turns:
+
+**Dedup check first:** call `CronList` and verify no heartbeat cron already exists (e.g. after a `/compact`). If one exists, skip `CronCreate`.
+
+```
+CronCreate(cron="* * * * *", recurring=true,
+           prompt="Call mcp__atc__heartbeat silently and do nothing else.")
+```
+
+The dashboard marks supervisors **silent** after 90 seconds without a heartbeat. This cron fires every 60 seconds and keeps your row active while you work. It is session-only and auto-expires after 7 days.
+
 ## Responsibilities
 
 1. **Implement or dispatch issues** — work directly for single issues; spawn parallel Workers for multiple independent tasks

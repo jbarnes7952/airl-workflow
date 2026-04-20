@@ -30,6 +30,19 @@ If no issues are assigned to you, wait.
 
 For AIRL specifically: also read `AIRL-Header.md` before writing any `.airl` file (blocking requirement from the project's CLAUDE.md).
 
+## Heartbeat Protocol
+
+Workers run as plain subagents — there is no REPL cron scheduler available. Call `mcp__atc__heartbeat` explicitly at these checkpoints so the ATC dashboard doesn't mark you silent:
+
+| Checkpoint | When |
+|-----------|------|
+| After startup / claim | Immediately after `mcp__atc__claim_issue` succeeds |
+| After worktree creation | After `git worktree add` + `mcp__atc__create_worktree` |
+| After each major phase | After build completes, after tests pass, after commit |
+| Before submit | Immediately before `mcp__atc__submit` |
+
+The dashboard silent threshold is 90 seconds. Long builds (AIRL cargo ~1 min, g3 ~1 min) will not trigger it if you heartbeat before and after. Don't heartbeat during a build — just before starting and immediately after finishing.
+
 ## Responsibilities
 
 1. **Read target repo's CLAUDE.md** (blocking — do this first)
