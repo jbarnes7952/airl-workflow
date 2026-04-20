@@ -33,13 +33,17 @@ if [ -z "$token" ]; then
 fi
 [ -n "$token" ] || exit 0
 
+# Capture stdin before the heredoc consumes it (python3 - reads code from
+# stdin via <<'PY', so the original hook JSON must be saved first).
+hook_json=$(cat)
+
 # Parse stdin JSON + transcript with Python (no jq dependency).
-python3 - "$usage_url" "$token" <<'PY' >/dev/null 2>&1 || true
+HOOK_JSON="$hook_json" python3 - "$usage_url" "$token" <<'PY' >/dev/null 2>&1 || true
 import json, os, sys, urllib.request
 
 usage_url, token = sys.argv[1], sys.argv[2]
 try:
-    hook_in = json.load(sys.stdin)
+    hook_in = json.loads(os.environ.get("HOOK_JSON", "{}"))
 except Exception:
     sys.exit(0)
 
