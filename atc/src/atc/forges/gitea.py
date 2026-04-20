@@ -179,6 +179,18 @@ class GiteaForge(Forge):
             created_at=data.get("created_at"),
         )
 
+    async def create_issue(
+        self, repo_path: str, title: str, body: str,
+    ) -> IssueRef:
+        client = await self._get_client()
+        r = await client.post(
+            self._api_url(f"/repos/{repo_path}/issues"),
+            json={"title": title, "body": body},
+            headers=self._headers(),
+        )
+        r.raise_for_status()
+        return self._issue_from_payload(r.json())
+
     async def close_issue(
         self, repo_path: str, number: int, comment: str | None = None,
     ) -> None:

@@ -57,6 +57,11 @@ class GitHubForge(Forge):
     ) -> CommentRef:
         raise NotImplementedError(_DEFERRED)
 
+    async def create_issue(
+        self, repo_path: str, title: str, body: str,
+    ) -> IssueRef:
+        raise NotImplementedError(_DEFERRED)
+
     async def close_issue(
         self, repo_path: str, number: int, comment: str | None = None,
     ) -> None:

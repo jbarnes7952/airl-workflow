@@ -131,6 +131,11 @@ class Forge(abc.ABC):
     ) -> CommentRef: ...
 
     @abc.abstractmethod
+    async def create_issue(
+        self, repo_path: str, title: str, body: str,
+    ) -> IssueRef: ...
+
+    @abc.abstractmethod
     async def close_issue(
         self, repo_path: str, number: int, comment: str | None = None,
     ) -> None: ...

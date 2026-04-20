@@ -58,9 +58,7 @@ def _require_role_in(allowed: set[str]) -> Any:
 
 
 def register_tools(mcp: FastMCP, state: Any) -> None:
-    """Attach Phase 7 tools. ``state`` is unused here but kept for parity
-    with the other tool modules."""
-    del state  # no DB access in this module
+    """Attach Phase 7 tools."""
 
     # ────────────────────────── reads ──────────────────────────
 
@@ -227,11 +225,69 @@ def register_tools(mcp: FastMCP, state: Any) -> None:
             raise ValueError("source and target must be non-empty")
         if not title.strip():
             raise ValueError("title must be non-empty")
-        forge, repo_path = _get_registry().forge_for_repo(repo)
-        mr = await forge.open_mr(repo_path, source, target, title, body)
+        forge_inst, repo_path = _get_registry().forge_for_repo(repo)
+        mr = await forge_inst.open_mr(repo_path, source, target, title, body)
         return {
             "repo": repo,
             "repo_path": repo_path,
-            "forge": forge.name,
+            "forge": forge_inst.name,
             "mr": mr.to_dict(),
+        }
+
+    @mcp.tool()
+    async def create_and_dispatch(
+        repo: str,
+        title: str,
+        body: str,
+        priority: int = 50,
+        job_type: str = "implement",
+    ) -> dict[str, Any]:
+        """Overseer creates a Gitea issue and dispatches it to the work queue
+        in one atomic step. The issue is accepted automatically — no Director
+        review required. Roles: overseer.
+
+        Returns the forge issue details and the queue row.
+        """
+        caller = _require_role_in({"overseer"})
+        if not title.strip():
+            raise ValueError("title must be non-empty")
+        if not body.strip():
+            raise ValueError("body must be non-empty")
+
+        forge_inst, repo_path = _get_registry().forge_for_repo(repo)
+        log.info(
+            "create_and_dispatch repo=%r title=%r caller=%s",
+            repo, title, caller.identity,
+        )
+
+        # Step 1 — create the issue on the forge.
+        issue = await forge_inst.create_issue(repo_path, title, body)
+        issue_ref = f"{repo}-{issue.number}"
+
+        # Step 2 — insert into issue_queue (bypasses Director role gate).
+        async with state.pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """
+                INSERT INTO issue_queue (
+                    project, issue_ref, creator_id, title, priority,
+                    status, job_type, created_at, updated_at
+                )
+                VALUES ($1, $2, $3, $4, $5, 'queued', $6,
+                        datetime_now(), datetime_now())
+                RETURNING id, project, issue_ref, creator_id, title,
+                          priority, status, job_type, created_at, updated_at;
+                """,
+                repo, issue_ref, caller.identity, title, priority, job_type,
+            )
+
+        log.info(
+            "create_and_dispatch queued issue_ref=%r queue_id=%d forge_number=%d",
+            issue_ref, row["id"], issue.number,
+        )
+        return {
+            "repo": repo,
+            "forge": forge_inst.name,
+            "issue": issue.to_dict(),
+            "issue_ref": issue_ref,
+            "queue": dict(row),
         }
