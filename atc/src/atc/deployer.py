@@ -26,19 +26,18 @@ ATC_SERVICES = {"atc", "atc-overseer", "atc-dashboard", "atc-deployer"}
 
 DOCKER      = os.environ.get("DOCKER_BIN", "/usr/local/bin/docker")
 NAS_HOST    = os.environ.get("NAS_HOST", "192.168.0.135")
-# REPO_PATH: host-visible path passed to `docker build` (docker daemon reads from host FS).
-REPO_PATH   = os.environ.get("REPO_PATH", "/volume1/docker/airl-workflow")
 POLL_SEC    = int(os.environ.get("DEPLOYER_POLL_SEC", "10"))
 IDENTITY    = os.environ.get("ATC_IDENTITY", "deployer:airl-workflow:nas:01")
 GITEA_URL   = os.environ.get("GITEA_URL", "http://192.168.0.135:8418/MinimumBuilds/airl-workflow.git")
-# GIT_PATH: container-internal path used for git operations.  Defaults to the
-# mounted NAS volume so git pull writes to the same tree that REPO_PATH exposes
-# to the docker daemon on the host.
-GIT_PATH    = os.environ.get("ATC_DEPLOYER_CHECKOUT", REPO_PATH)
+# GIT_PATH: container-internal path where git sync lands and docker build reads from.
+# When running inside a container, this must be a path visible to the container's
+# filesystem (e.g. /srv/airl-workflow), not the host path the daemon sees.
+GIT_PATH    = os.environ.get("ATC_DEPLOYER_CHECKOUT", "/srv/airl-workflow")
+REPO_PATH   = GIT_PATH  # alias for clarity — same path used for build context
 BUILD_PATH  = os.environ.get("BUILD_PATH", "/tmp/airl-wf-build")
 COMPOSE_FILE = os.environ.get(
     "COMPOSE_FILE",
-    "/volume1/docker/airl-workflow/deploy/docker-compose.yml",
+    f"{GIT_PATH}/deploy/docker-compose.yml",
 )
 COMPOSE_BIN  = os.environ.get("COMPOSE_BIN", "/usr/local/bin/docker-compose")
 
