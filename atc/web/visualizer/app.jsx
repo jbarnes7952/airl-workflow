@@ -231,7 +231,7 @@ function TopBar({ live, stats, theme, onInspectOverseer }) {
       <div className="topbar-left">
         <div className="logo">
           <span className="logo-dot" style={{ background: theme.roles.overseer.core, boxShadow: `0 0 12px ${theme.roles.overseer.glow}` }}></span>
-          <span className="logo-text">ATC · AGENT NEURAL NET</span>
+          <span className="logo-text">ATC AGENT NET</span>
         </div>
         <div className={`status-pill ${live ? 'live' : 'mock'}`}>
           <span className="status-dot"></span>
@@ -338,8 +338,8 @@ function App() {
       <div className="grid">
         <Viewport
           style="neural"
-          title="Neural Mesh"
-          subtitle="Role-stratified layers · synaptic lateral links"
+          title=""
+          subtitle=""
           positions={posNeural}
           edges={edgesForNeural}
           theme={theme}
