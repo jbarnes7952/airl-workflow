@@ -292,18 +292,18 @@
       <div id="dash-spec-review-wrap" class="panel" style="margin-top:20px;display:none"><h3>&#x1F4DD; Spec Review</h3><div id="dash-spec-review" class="activity activity-scroll"></div></div>
       <div class="two-col" style="margin-top:20px">
         <div class="panel">
-          <h3>&#x1F9E0; Agent Visualizer</h3>
-          <iframe src="/visualizer/index.html" style="width:100%;height:480px;border:none;background:#0a0a0f;border-radius:8px;" title="Agent Visualizer"></iframe>
-        </div>
-        <div class="panel">
           <h3>&#x25B6; Active Sessions</h3>
           <div id="dash-active"></div>
+        </div>
+        <div class="panel">
+          <h3>&#x1F9E0; Agent Visualizer</h3>
+          <iframe src="/visualizer/index.html" style="width:100%;height:480px;border:none;background:#0a0a0f;border-radius:8px;" title="Agent Visualizer"></iframe>
         </div>
       </div>
       <div class="panel" style="margin-top:20px">
         <h3>&#x1F4E6; Deploy Queue</h3>
-        <div class="tbl-wrap">
-          <table><thead><tr>
+        <div class="tbl-wrap" style="max-height:120px;overflow-y:auto">
+          <table><thead style="position:sticky;top:0;z-index:1;background:var(--panel,#12121a)"><tr>
             <th>ID</th><th>Status</th><th>Targets</th><th>Reason</th><th>Age</th>
           </tr></thead><tbody id="dash-deploys-body"></tbody></table>
         </div>
