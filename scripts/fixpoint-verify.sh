@@ -7,15 +7,17 @@
 set -euo pipefail
 
 if [[ $# -lt 1 ]]; then
-    echo "Usage: fixpoint-verify.sh <issue-ref> [--agent <agent-id>]"
+    echo "Usage: fixpoint-verify.sh <issue-ref> [--agent <agent-id>] [--worktree <path>]"
     exit 1
 fi
 
 ISSUE_REF="$1"; shift
 AGENT_ID="${AIRL_USER:-unknown}"
+EXPLICIT_WORKTREE=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --agent) AGENT_ID="$2"; shift 2 ;;
+        --worktree) EXPLICIT_WORKTREE="$2"; shift 2 ;;
         *) echo "Unknown arg: $1"; exit 1 ;;
     esac
 done
@@ -23,8 +25,10 @@ done
 AIRL_REPO="$HOME/repos/AIRL"
 [[ -d "$AIRL_REPO" ]] || { echo "ERROR: AIRL repo not found at $AIRL_REPO"; exit 1; }
 
-# Resolve worktree path: prefer the caller's CWD if it's inside AIRL
-if [[ "$PWD" == "$AIRL_REPO"* ]]; then
+# Resolve worktree path: explicit > CWD inside AIRL > main repo
+if [[ -n "$EXPLICIT_WORKTREE" ]]; then
+    AIRL_WORKTREE="$EXPLICIT_WORKTREE"
+elif [[ "$PWD" == "$AIRL_REPO"* ]]; then
     AIRL_WORKTREE="$PWD"
 else
     AIRL_WORKTREE="$AIRL_REPO"

@@ -43,6 +43,7 @@ __pycache__/
 
 # Git worktrees for workers
 .worktrees/
+worktrees/
 
 # SQLite lock + shared memory (beyond the db/workflow.db-* already listed)
 db/dispatch.lock
