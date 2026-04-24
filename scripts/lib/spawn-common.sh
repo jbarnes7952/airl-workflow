@@ -110,11 +110,26 @@ ATC_STREAM_PRETTY="$_ATC_SPAWN_LIB_DIR/stream-pretty.py"
 #   the rm into the inner shell so it fires when claude exits, not when
 #   the outer launcher returns (which is immediate under tmux).
 #
+# The inner shell also carries AIRL_AGENT_* env vars (role, identity, project,
+# issue_ref, chunk_id) that the SessionStart hook reads to flip the agent's
+# DB row from provisioning → active. The EXIT trap calls unregister to clean
+# up provisioning rows when Claude fails to boot before SessionStart fires.
+#
 # Args: <pane_title> <mcp_cfg_path> <prompt_file>
+# Env:  AIRL_AGENT_ROLE, AIRL_AGENT_IDENTITY, AIRL_AGENT_PROJECT,
+#       AIRL_AGENT_ISSUE_REF, AIRL_AGENT_CHUNK_ID  (set by spawn-supervisor.sh
+#       / spawn-worker.sh before calling this function)
 atc_exec_claude() {
     local pane_title="$1"
     local mcp_cfg="$2"
     local prompt_file="$3"
+
+    # Capture AIRL_AGENT_* vars at call time so they bake into the heredoc.
+    local _agent_role="${AIRL_AGENT_ROLE:-}"
+    local _agent_identity="${AIRL_AGENT_IDENTITY:-}"
+    local _agent_project="${AIRL_AGENT_PROJECT:-}"
+    local _agent_issue_ref="${AIRL_AGENT_ISSUE_REF:-}"
+    local _agent_chunk_id="${AIRL_AGENT_CHUNK_ID:-0}"
 
     if [ "${ATC_SPAWN_TMUX:-1}" = "1" ] \
         && [ -n "${TMUX:-}" ] \
@@ -133,7 +148,14 @@ atc_exec_claude() {
         cat >"$inner" <<EOF
 #!/usr/bin/env bash
 set -uo pipefail
-trap 'rm -rf "$mcp_dir" "$inner"' EXIT INT TERM
+# EXIT trap: unregister the agent (catches spawn failures before SessionStart),
+# then clean up temp files. Values are baked in from the outer shell at write time.
+trap '
+    python3 "${_ATC_SPAWN_LIB_DIR}/atc-call.py" \\
+        "unregister_${_agent_role}" --identity "${_agent_identity}" \\
+        2>/dev/null || true
+    rm -rf "${mcp_dir}" "${inner}"
+' EXIT INT TERM
 printf '\033]2;%s\033\\\\' "$pane_title" >&2 || true
 echo "[spawn] pane=$pane_title  mcp_cfg=$mcp_cfg"
 echo "[spawn] prompt=$prompt_file"
@@ -144,6 +166,12 @@ mkdir -p "\$LOG_DIR" 2>/dev/null || true
 LOG_FILE="\$LOG_DIR/\$(printf '%s' "$pane_title" | tr -sc 'a-zA-Z0-9_-' '_').log"
 printf '[%s] [spawn] identity=%s\n' "\$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$pane_title" >> "\$LOG_FILE" 2>/dev/null || true
 export ATC_CHILD_TOKEN="${ATC_CHILD_TOKEN:-}"
+export ATC_MCP_URL="${ATC_MCP_URL}"
+export AIRL_AGENT_ROLE="${_agent_role}"
+export AIRL_AGENT_IDENTITY="${_agent_identity}"
+export AIRL_AGENT_PROJECT="${_agent_project}"
+export AIRL_AGENT_ISSUE_REF="${_agent_issue_ref}"
+export AIRL_AGENT_CHUNK_ID="${_agent_chunk_id}"
 claude \\
     --model "${ATC_SPAWN_MODEL:-claude-sonnet-4-6}" \\
     --mcp-config "$mcp_cfg" \\
@@ -197,6 +225,13 @@ EOF
                     new_pane_id="$(tmux new-window -d -n "$worker_project" -P -F '#{pane_id}' "$inner")"
                 fi
                 printf '%s' "$new_pane_id" > "$wk_pane_file"
+                # Rebalance the worker window with main-vertical layout.
+                local wk_window
+                wk_window="$(tmux display-message -p -t "$new_pane_id" '#{window_id}' 2>/dev/null || echo "")"
+                if [ -n "$wk_window" ]; then
+                    tmux set-window-option -t "$wk_window" main-pane-width "50%" 2>/dev/null || true
+                    tmux select-layout -t "$wk_window" main-vertical 2>/dev/null || true
+                fi
                 ;;
             *)
                 # Supervisors: 2-column layout in window 0 — director left, supervisors stacked right.
@@ -214,8 +249,23 @@ EOF
                     new_pane_id="$(tmux split-window -d -h -p 50 ${ATC_DIRECTOR_PANE:+-t "$ATC_DIRECTOR_PANE"} -P -F '#{pane_id}' "$inner")"
                 fi
                 printf '%s' "$new_pane_id" > "$sup_pane_file"
+                # Rebalance the supervisor window with main-vertical layout.
+                local sup_window
+                sup_window="$(tmux display-message -p -t "$new_pane_id" '#{window_id}' 2>/dev/null || echo "")"
+                if [ -n "$sup_window" ]; then
+                    tmux set-window-option -t "$sup_window" main-pane-width "50%" 2>/dev/null || true
+                    tmux select-layout -t "$sup_window" main-vertical 2>/dev/null || true
+                fi
                 ;;
         esac
+
+        # Write the agent identity to a temp file keyed by pane ID so the
+        # global pane-exited hook can look it up for unregistration.
+        if [ -n "${_agent_identity:-}" ] && [ -n "$new_pane_id" ]; then
+            printf '%s' "$_agent_identity" > \
+                "/tmp/atc-pane-identity-${session_id}-${new_pane_id}" 2>/dev/null || true
+        fi
+
         exec true
     fi
 

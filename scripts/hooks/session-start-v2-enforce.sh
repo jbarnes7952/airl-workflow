@@ -80,6 +80,16 @@ If the user explicitly says "skip startup" or "don't register," honor
 that — user instructions override this hook.
 EOF
 
+# Install global pane-exited hook when running inside tmux (Director session only).
+# Fires whenever any pane dies — handles rebalance (Fix B) and unregister (Fix C.4).
+# Skip for supervisor/worker sessions (they don't own the Director token).
+if [ -n "${TMUX:-}" ] && command -v tmux >/dev/null 2>&1 && [ -z "${AIRL_AGENT_ROLE:-}" ]; then
+    CLEANUP_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/pane-exited-cleanup.sh"
+    tmux set-hook -g pane-exited \
+        "run-shell \"bash '${CLEANUP_SCRIPT}' '#{pane_title}' '#{window_id}' '#{pane_id}' '#{session_id}'\"" \
+        2>/dev/null || true
+fi
+
 # Escape for JSON embedding — collapse to a single line with literal \n.
 ESCAPED=$(printf '%s' "$DIRECTIVE" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')
 

@@ -30,7 +30,7 @@ For AIRL specifically: also read `AIRL-Header.md` before writing any `.airl` fil
 
 ## Heartbeat Protocol
 
-Workers run as plain subagents — there is no REPL cron scheduler available. Call `mcp__atc__heartbeat` explicitly at these checkpoints so the ATC dashboard doesn't mark you silent:
+Workers run as plain subagents — there is no REPL cron scheduler available. Call `mcp__atc__heartbeat` explicitly at these checkpoints to keep the dashboard telemetry fresh:
 
 | Checkpoint | When |
 |-----------|------|
@@ -39,7 +39,7 @@ Workers run as plain subagents — there is no REPL cron scheduler available. Ca
 | After each major phase | After build completes, after tests pass, after commit |
 | Before submit | Immediately before `mcp__atc__submit` |
 
-The dashboard silent threshold is 90 seconds. Long builds (AIRL cargo ~1 min, g3 ~1 min) will not trigger it if you heartbeat before and after. Don't heartbeat during a build — just before starting and immediately after finishing.
+Heartbeats are telemetry — liveness is tracked via process-exit hooks, not heartbeat age. You won't be marked dead for a long build, but regular heartbeats keep the dashboard accurate.
 
 ## Responsibilities
 
