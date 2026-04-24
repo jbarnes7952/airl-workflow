@@ -24,3 +24,8 @@ repos:
   AirSQL:           { path: MinimumBuilds/AirSQL }
   AirPalace:        { path: MinimumBuilds/AirPalace }
   AirVault:         { path: MinimumBuilds/AirVault }
+  AirWire:          { path: MinimumBuilds/AirWire }
+  AirDB:            { path: MinimumBuilds/AirDB }
+  airtest:          { path: MinimumBuilds/airtest }
+  airnexus:         { path: MinimumBuilds/airnexus }
+  AirHead:          { path: MinimumBuilds/AirHead }
