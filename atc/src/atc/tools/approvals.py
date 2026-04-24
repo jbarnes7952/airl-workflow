@@ -47,6 +47,7 @@ import asyncpg
 from mcp.server.fastmcp import FastMCP
 
 from atc.context import require_caller
+from atc.tools.queue import is_infra_repo
 
 log = logging.getLogger("atc.tools.approvals")
 
@@ -285,20 +286,7 @@ def register_tools(mcp: FastMCP, state: Any) -> None:
 
         async with state.pool.acquire() as conn:
             async with conn.transaction():
-                # 1) Phase 9 gate: test-enforcement must have passed.
-                te_status = await conn.fetchval(
-                    "SELECT status FROM test_enforcement "
-                    "WHERE worker_id = $1 AND issue_ref = $2 "
-                    "ORDER BY round DESC LIMIT 1",
-                    worker_id, issue_ref,
-                )
-                if te_status != "passed":
-                    raise ValueError(
-                        f"cannot submit: test_enforcement for worker={worker_id!r} "
-                        f"issue={issue_ref!r} is {te_status!r}, need 'passed'",
-                    )
-
-                # 2) Locate the Worker's active worktree.
+                # 1) Locate the Worker's active worktree.
                 wt = await conn.fetchrow(
                     "SELECT name, repo FROM worktrees "
                     "WHERE worker_id = $1 AND issue_ref = $2 AND status = 'active' "
@@ -311,7 +299,7 @@ def register_tools(mcp: FastMCP, state: Any) -> None:
                         f"issue={issue_ref!r}",
                     )
 
-                # 3) Worker's project lives on the agents row.
+                # 2) Worker's project lives on the agents row.
                 project = await conn.fetchval(
                     "SELECT project FROM agents WHERE identity = $1",
                     worker_id,
@@ -320,6 +308,25 @@ def register_tools(mcp: FastMCP, state: Any) -> None:
                     raise ValueError(
                         f"no registered worker with identity {worker_id!r}",
                     )
+
+                # 3) Phase 9 gate: test-enforcement must have passed —
+                # except for orchestration/infra repos (repos.yaml
+                # `infra_repo: true`), which don't fit the AIRL
+                # happy/sad-path test model and would otherwise be
+                # unable to submit at all (a Supervisor can't mint its
+                # own test-enforcer token to record passage).
+                if not is_infra_repo(project):
+                    te_status = await conn.fetchval(
+                        "SELECT status FROM test_enforcement "
+                        "WHERE worker_id = $1 AND issue_ref = $2 "
+                        "ORDER BY round DESC LIMIT 1",
+                        worker_id, issue_ref,
+                    )
+                    if te_status != "passed":
+                        raise ValueError(
+                            f"cannot submit: test_enforcement for worker={worker_id!r} "
+                            f"issue={issue_ref!r} is {te_status!r}, need 'passed'",
+                        )
 
                 # 4) Allocate the submission id.
                 seq = await _next_sequence(conn, "SUB")

@@ -2,11 +2,17 @@
 # scripts/lib/gh-repos.sh. `path` is org/repo on the resolved forge.
 #
 # Any repo can override the default forge by setting its own `forge: <name>`.
+#
+# `infra_repo: true` opts a project out of the test-enforcement gate at
+# submit time. Reserve for orchestration/infrastructure repos whose changes
+# are Python/SQL/shell (e.g. airl-workflow itself) — repos that don't fit
+# the AIRL happy-path/sad-path test model. Default false; opt-in only.
 
 default_forge: gitea-local
 
 repos:
   AIRL:             { path: MinimumBuilds/AIRL,             priority: 10 }
+  airl-workflow:    { path: MinimumBuilds/airl-workflow,    infra_repo: true }
   CairLI:           { path: MinimumBuilds/CairLI }
   airline:          { path: MinimumBuilds/airline }
   AIRL_castle:      { path: MinimumBuilds/AIRL_castle }
