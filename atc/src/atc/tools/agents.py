@@ -28,6 +28,7 @@ import asyncio
 import json
 import logging
 import os
+import uuid
 from typing import Any
 
 import asyncpg
@@ -310,28 +311,61 @@ async def _unregister(
                 f"{caller_identity!r} cannot unregister {target_identity!r} "
                 f"— not self or direct parent (actual parent={parent!r})",
             )
-    row = await conn.fetchrow(
-        """UPDATE agents SET status='idle', updated_at=datetime_now()
-           WHERE identity=$1
-           RETURNING identity, status, updated_at, tokens_in_total,
-                     tokens_out_total, turns_total, last_usage_at;""",
-        target_identity,
-    )
-    if row is None:
-        raise ValueError(f"no agent with identity {target_identity!r}")
-    # Revoke any live ephemeral tokens for the departing agent and audit the
-    # action. The UPDATE may affect 0 rows if the target used a static token
-    # (e.g. Director) — that's fine; we still record the intent.
-    await conn.execute(
-        "UPDATE ephemeral_tokens SET revoked_at = datetime_now() "
-        "WHERE identity = $1 AND revoked_at IS NULL;",
-        target_identity,
-    )
-    await conn.execute(
-        "INSERT INTO audit_log (actor, action, target, detail, logged_at) "
-        "VALUES ($1, 'revoke_ephemeral_tokens', $2, NULL, datetime_now());",
-        caller_identity, target_identity,
-    )
+    # Wrap everything in a single transaction so that a crash between the UPDATE
+    # and the agent_completed INSERT cannot leave the agent idle with no event
+    # fired (which would stall the Director's queue reconciliation permanently).
+    async with conn.transaction():
+        row = await conn.fetchrow(
+            """UPDATE agents SET status='idle', updated_at=datetime_now()
+               WHERE identity=$1
+               RETURNING identity, status, updated_at, parent_identity,
+                         role, project, issue_ref,
+                         tokens_in_total, tokens_out_total,
+                         turns_total, last_usage_at;""",
+            target_identity,
+        )
+        if row is None:
+            raise ValueError(f"no agent with identity {target_identity!r}")
+        # Revoke any live ephemeral tokens for the departing agent and audit the
+        # action. The UPDATE may affect 0 rows if the target used a static token
+        # (e.g. Director) — that's fine; we still record the intent.
+        await conn.execute(
+            "UPDATE ephemeral_tokens SET revoked_at = datetime_now() "
+            "WHERE identity = $1 AND revoked_at IS NULL;",
+            target_identity,
+        )
+        await conn.execute(
+            "INSERT INTO audit_log (actor, action, target, detail, logged_at) "
+            "VALUES ($1, 'revoke_ephemeral_tokens', $2, NULL, datetime_now());",
+            caller_identity, target_identity,
+        )
+        # Notify the parent that this agent has completed. Fire-and-forget INSERT
+        # into agent_events; the parent's next query_events call will see it.
+        # Only emitted when a parent exists (Directors have no parent and must
+        # not emit this event on their own unregister).
+        parent_identity = row["parent_identity"]
+        if parent_identity is not None:
+            await conn.execute(
+                """
+                INSERT INTO agent_events
+                    (event_id, from_identity, to_identity,
+                     event_type, payload, status, created_at)
+                VALUES ($1, $2, $3, 'agent_completed', $4::jsonb,
+                        'pending', datetime_now())
+                """,
+                str(uuid.uuid4()),
+                target_identity,
+                parent_identity,
+                json.dumps({
+                    "role":         row["role"],
+                    "project":      row["project"],
+                    "issue_ref":    row["issue_ref"],
+                    "tokens_in":    row["tokens_in_total"],
+                    "tokens_out":   row["tokens_out_total"],
+                    "turns":        row["turns_total"],
+                    "final_status": "idle",
+                }),
+            )
     asyncio.create_task(_push_token_metrics(target_identity, row, "shutdown"))
     return dict(row)
 

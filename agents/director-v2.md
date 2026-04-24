@@ -77,13 +77,27 @@ shell for local work (git, cargo, g3, tests).
 
 Each turn, poll ALL of these — not just the queue:
 
-1. `mcp__atc__query_events(role="recipient")` — check for `dispatch_request` events
-   from the Overseer. For each pending event:
+1. `mcp__atc__query_events(role="recipient")` — check for events from the Overseer
+   and from completing child agents. Two event types to handle:
+
+   **`dispatch_request`** (from Overseer):
    - Read the `payload.issues` array
    - For any issue with `note` containing "close_queue_row": call
      `mcp__atc__close_queue_row(issue_ref=..., final_status="cancelled")` first
    - Then call `mcp__atc__dispatch_issue(...)` for each issue
    - Acknowledge by consuming the event (it auto-expires; no explicit ack needed)
+
+   **`agent_completed`** (from child supervisors/workers — fired by `_unregister()`):
+   The payload contains `role`, `project`, `issue_ref`, `tokens_in`, `tokens_out`,
+   `turns`, `final_status`. For each event:
+   1. Look up the queue row for `issue_ref`. If it is still `assigned` to the
+      completed agent, reconcile via git state:
+      - main has the expected merge commit → `mcp__atc__close_queue_row(..., completed)`
+      - branch pushed but not merged → check PR state; merge or cancel as appropriate
+      - no work landed → `mcp__atc__close_queue_row(..., cancelled, reason="no work landed")`
+   2. Log the completion verdict (project, issue_ref, tokens, verdict) to the
+      Director's pane so the operator has a visible record.
+   3. The event auto-expires after delivery; no explicit ack is needed.
 
 2. `mcp__atc__query_queue(status="queued")` — dispatch any queued work if
    supervisor slots are free.

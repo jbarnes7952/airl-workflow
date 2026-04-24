@@ -1,8 +1,10 @@
 """atc-deployer — sidecar that claims and executes deploy_requests."""
 from __future__ import annotations
 import asyncio
+import glob
 import logging
 import os
+import shutil
 import sys
 
 import asyncpg
@@ -25,16 +27,17 @@ ATC_SERVICES = {"atc", "atc-overseer", "atc-dashboard", "atc-deployer"}
 # Files are served from a volume mount so they're live after sync.
 WEB_ONLY_TARGETS = {"web"}
 
-DOCKER       = os.environ.get("DOCKER_BIN", "/usr/local/bin/docker")
-NAS_HOST     = os.environ.get("NAS_HOST", "192.168.0.135")
-POLL_SEC     = int(os.environ.get("DEPLOYER_POLL_SEC", "10"))
-IDENTITY     = os.environ.get("ATC_IDENTITY", "deployer:airl-workflow:nas:01")
-GITEA_URL    = os.environ.get("GITEA_URL", "http://192.168.0.135:8418/MinimumBuilds/airl-workflow.git")
-GIT_PATH     = os.environ.get("ATC_DEPLOYER_CHECKOUT", "/srv/airl-workflow")
-REPO_PATH    = GIT_PATH
-BUILD_PATH   = os.environ.get("BUILD_PATH", "/tmp/airl-wf-build")
-COMPOSE_FILE = os.environ.get("COMPOSE_FILE", f"{GIT_PATH}/deploy/docker-compose.yml")
-COMPOSE_BIN  = os.environ.get("COMPOSE_BIN", "/usr/local/bin/docker-compose")
+DOCKER          = os.environ.get("DOCKER_BIN", "/usr/local/bin/docker")
+NAS_HOST        = os.environ.get("NAS_HOST", "192.168.0.135")
+POLL_SEC        = int(os.environ.get("DEPLOYER_POLL_SEC", "10"))
+IDENTITY        = os.environ.get("ATC_IDENTITY", "deployer:airl-workflow:nas:01")
+GITEA_URL       = os.environ.get("GITEA_URL", "http://192.168.0.135:8418/MinimumBuilds/airl-workflow.git")
+GIT_PATH        = os.environ.get("ATC_DEPLOYER_CHECKOUT", "/srv/airl-workflow")
+REPO_PATH       = GIT_PATH
+BUILD_PATH      = os.environ.get("BUILD_PATH", "/tmp/airl-wf-build")
+COMPOSE_FILE    = os.environ.get("COMPOSE_FILE", f"{GIT_PATH}/deploy/docker-compose.yml")
+COMPOSE_BIN     = os.environ.get("COMPOSE_BIN", "/usr/local/bin/docker-compose")
+CONFIG_DST_DIR  = os.environ.get("CONFIG_DST_DIR", "/volume1/docker/atc/config")
 
 HEARTBEAT_SEC = 30
 
@@ -112,6 +115,36 @@ def _recreate_deployer() -> None:
     sys.exit(0)
 
 
+def _sync_config(src_dir: str, dst_dir: str) -> list[str]:
+    """Copy *.yaml from src_dir into dst_dir; skip byte-identical files.
+
+    Returns a list of log lines. Raises RuntimeError if any copy fails so
+    the caller can fail the deploy rather than silently running stale config.
+    """
+    pattern = os.path.join(src_dir, "*.yaml")
+    sources = glob.glob(pattern)
+    lines: list[str] = []
+    for src in sorted(sources):
+        fname = os.path.basename(src)
+        dst = os.path.join(dst_dir, fname)
+        try:
+            if os.path.isfile(dst):
+                with open(src, "rb") as f:
+                    src_bytes = f.read()
+                with open(dst, "rb") as f:
+                    dst_bytes = f.read()
+                if src_bytes == dst_bytes:
+                    lines.append(f"[config sync] {fname}: unchanged")
+                    continue
+            shutil.copy2(src, dst)
+            lines.append(f"[config sync] {fname}: copied")
+        except Exception as exc:
+            raise RuntimeError(
+                f"config sync failed for {fname}: {exc}"
+            ) from exc
+    return lines
+
+
 async def _deploy(targets: list[str]) -> tuple[int, str]:
     log_lines: list[str] = []
 
@@ -119,6 +152,18 @@ async def _deploy(targets: list[str]) -> tuple[int, str]:
     log_lines.append(f"[git sync] exit={code}\n{out}")
     if code != 0:
         return code, "\n".join(log_lines)
+
+    # Sync atc/config/*.yaml from the checkout to the host config dir so
+    # the running atc container picks them up on next restart. Fail the
+    # deploy if the copy fails — silent config drift is worse than a
+    # visible deploy failure.
+    config_src = os.path.join(REPO_PATH, "atc", "config")
+    try:
+        sync_lines = _sync_config(config_src, CONFIG_DST_DIR)
+        log_lines.extend(sync_lines)
+    except RuntimeError as exc:
+        log_lines.append(f"[config sync] FAILED: {exc}")
+        return 1, "\n".join(log_lines)
 
     # web-only target: git sync already updated the volume-mounted files, done.
     if all(t in WEB_ONLY_TARGETS for t in targets):

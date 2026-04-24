@@ -94,6 +94,7 @@ services:
       - /usr/local/bin/docker:/usr/local/bin/docker:ro
       - /usr/local/bin/docker-compose:/usr/local/bin/docker-compose:ro
       - /volume1/docker/atc:/volume1/docker/atc:ro
+      - /volume1/docker/atc/config:/etc/atc-config-dst:rw
       - /volume1/docker/airl-workflow:/srv/airl-workflow
     environment:
       ATC_DEPLOYER_CHECKOUT: /srv/airl-workflow
@@ -102,6 +103,7 @@ services:
       COMPOSE_FILE: /srv/airl-workflow/deploy/docker-compose.yml
       DOCKER_BIN: /usr/local/bin/docker
       COMPOSE_BIN: /usr/local/bin/docker-compose
+      CONFIG_DST_DIR: /etc/atc-config-dst
       ATC_DEPLOYER_POLL_INTERVAL: "5"
       GIT_TERMINAL_PROMPT: "0"
       GIT_CONFIG_COUNT: "1"
