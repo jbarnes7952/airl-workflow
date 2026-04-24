@@ -342,6 +342,7 @@ def _resolve_repo(
         "default_branch", "main",
     )
     priority = repo_entry.get("priority", 50)
+    infra_repo = bool(repo_entry.get("infra_repo", False))
 
     return {
         "project": project,
@@ -351,7 +352,28 @@ def _resolve_repo(
         "clone_url_https": clone_url_https,
         "default_branch": default_branch,
         "priority": priority,
+        "infra_repo": infra_repo,
     }
+
+
+# Process-wide cache shared by `register_tools` and any other module that
+# needs to read repos.yaml (e.g. `approvals.submit` consulting `infra_repo`).
+_module_cache = _ConfigCache()
+
+
+def is_infra_repo(project: str) -> bool:
+    """Return True iff `project` is marked `infra_repo: true` in repos.yaml.
+
+    Returns False if the project isn't listed, or if repos.yaml/forges.yaml
+    can't be loaded — i.e. unknown projects fall back to the safe default
+    (TE gate applies). Callers should treat a True result as a deliberate
+    opt-in flag for orchestration/infra repos that don't fit the AIRL
+    happy-path/sad-path test model.
+    """
+    try:
+        return bool(_resolve_repo(_module_cache, project).get("infra_repo", False))
+    except ValueError:
+        return False
 
 
 # ────────────────────────── register_tools ──────────────────────────
@@ -360,7 +382,7 @@ def _resolve_repo(
 def register_tools(mcp: FastMCP, state: Any) -> None:
     """Attach Phase 4 tools to the FastMCP instance. `state` carries the pool."""
 
-    cache = _ConfigCache()
+    cache = _module_cache
 
     # ────────────────────────── intake ──────────────────────────
 
