@@ -2,9 +2,12 @@
 
 Tools:
   register_director(host, arch, user, claude_account, checkouts, build_tools, max_supervisors)
-  register_supervisor(identity, project)
-  register_worker(identity, project, issue_ref, chunk_id='0')
+  register_supervisor(identity, project, status='provisioning')
+  register_supervisor_self(project)   — called from supervisor SessionStart hook
+  register_worker(identity, project, issue_ref, chunk_id='0', status='provisioning')
+  register_worker_self(project, issue_ref, chunk_id='0')   — called from worker SessionStart hook
   register_researcher(identity)
+  register_researcher_self()          — called from researcher SessionStart hook
   register_test_enforcer(identity, worker_id, issue_ref)
   unregister_{director,supervisor,worker,researcher,test_enforcer}(identity?)
   heartbeat()
@@ -13,13 +16,11 @@ Tools:
 Resource:
   atc://tree   — live JSON snapshot of the active agent tree.
 
-Background task:
-  heartbeat_monitor — every 30s, marks agents with heartbeat_at older than
-                      90s as 'silent'.
-
-Authorization is enforced from the bearer-token identity. Callers can only
-do what their role allows; cross-role calls (e.g. a Critic trying to
-register a Supervisor) are rejected.
+Registration lifecycle:
+  Director pre-spawn:  register_supervisor(status='provisioning')  → row = provisioning
+  Supervisor boot:     register_supervisor_self(project)           → row = active
+  Supervisor stop:     unregister_supervisor (Stop hook)           → row = idle
+  Crash/SIGKILL:       pane-exited tmux hook calls unregister via Director token
 """
 
 from __future__ import annotations
@@ -88,8 +89,8 @@ async def _tree_impl(
     active_only: bool = True,
 ) -> dict[str, Any]:
     if active_only:
-        seed_filter = "AND status IN ('active','blocked','silent','silent_parent')"
-        recur_filter = "AND a.status IN ('active','blocked','silent','silent_parent')"
+        seed_filter = "AND status IN ('active','blocked','provisioning')"
+        recur_filter = "AND a.status IN ('active','blocked','provisioning')"
     else:
         seed_filter = recur_filter = ""
     if root_identity:
@@ -136,11 +137,12 @@ async def _register_supervisor_impl(
     caller_identity: str,
     identity: str,
     project: str,
+    status: str = "active",
 ) -> dict[str, Any]:
     """Core supervisor registration. UPSERT on identity so re-registering the
-    same identity (after unregister left it idle) flips it back to active.
-    The partial unique index `uq_active_supervisor_per_project` still rejects
-    a *different* active supervisor trying to own the same project.
+    same identity (after unregister left it idle) flips it back to the given
+    status. The partial unique index `uq_active_supervisor_per_project` rejects
+    a *different* active/provisioning supervisor trying to own the same project.
     """
     if not identity.startswith("supervisor:"):
         raise ValueError(f"identity must start with 'supervisor:', got {identity!r}")
@@ -151,26 +153,26 @@ async def _register_supervisor_impl(
                 INSERT INTO agents (identity, user_id, role, project, parent_identity,
                                     status, heartbeat_at, created_at, updated_at)
                 VALUES ($1, 'default', 'supervisor', $2, $3,
-                        'active', datetime_now(), datetime_now(), datetime_now())
+                        $4, datetime_now(), datetime_now(), datetime_now())
                 ON CONFLICT (identity) DO UPDATE SET
                     project = EXCLUDED.project,
                     parent_identity = EXCLUDED.parent_identity,
-                    status = 'active',
+                    status = $4,
                     heartbeat_at = datetime_now(),
                     updated_at = datetime_now()
                 RETURNING identity, role, project, parent_identity, status, created_at;
                 """,
-                identity, project, caller_identity,
+                identity, project, caller_identity, status,
             )
         except asyncpg.UniqueViolationError as exc:
             owner = await conn.fetchval(
                 "SELECT identity FROM agents "
-                "WHERE role='supervisor' AND project=$1 AND status='active' "
-                "AND identity != $2",
+                "WHERE role='supervisor' AND project=$1 "
+                "AND status IN ('active','provisioning') AND identity != $2",
                 project, identity,
             )
             raise ValueError(
-                f"project {project!r} already has active supervisor {owner!r}",
+                f"project {project!r} already has active/provisioning supervisor {owner!r}",
             ) from exc
     return dict(row)
 
@@ -182,6 +184,7 @@ async def _register_worker_impl(
     project: str,
     issue_ref: str,
     chunk_id: str = "0",
+    status: str = "active",
 ) -> dict[str, Any]:
     """Core worker registration. UPSERT on identity; the partial unique index
     `uq_active_worker_per_chunk` still rejects a *different* active worker
@@ -206,19 +209,19 @@ async def _register_worker_impl(
                                     parent_identity, status, heartbeat_at,
                                     created_at, updated_at)
                 VALUES ($1, 'default', 'worker', $2, $3, $4, $5,
-                        'active', datetime_now(), datetime_now(), datetime_now())
+                        $6, datetime_now(), datetime_now(), datetime_now())
                 ON CONFLICT (identity) DO UPDATE SET
                     project = EXCLUDED.project,
                     issue_ref = EXCLUDED.issue_ref,
                     chunk_id = EXCLUDED.chunk_id,
                     parent_identity = EXCLUDED.parent_identity,
-                    status = 'active',
+                    status = $6,
                     heartbeat_at = datetime_now(),
                     updated_at = datetime_now()
                 RETURNING identity, role, project, issue_ref, chunk_id,
                           parent_identity, status, created_at;
                 """,
-                identity, project, issue_ref, chunk_id, caller_identity,
+                identity, project, issue_ref, chunk_id, caller_identity, status,
             )
         except asyncpg.UniqueViolationError as exc:
             owner = await conn.fetchval(
@@ -238,6 +241,7 @@ async def _register_researcher_impl(
     pool: asyncpg.Pool,
     caller_identity: str,
     identity: str,
+    status: str = "active",
 ) -> dict[str, Any]:
     """Core researcher registration. UPSERT on identity; no per-project
     uniqueness constraint for researchers."""
@@ -249,15 +253,15 @@ async def _register_researcher_impl(
             INSERT INTO agents (identity, user_id, role, parent_identity,
                                 status, heartbeat_at, created_at, updated_at)
             VALUES ($1, 'default', 'researcher', $2,
-                    'active', datetime_now(), datetime_now(), datetime_now())
+                    $3, datetime_now(), datetime_now(), datetime_now())
             ON CONFLICT (identity) DO UPDATE SET
                 parent_identity = EXCLUDED.parent_identity,
-                status = 'active',
+                status = $3,
                 heartbeat_at = datetime_now(),
                 updated_at = datetime_now()
             RETURNING identity, role, parent_identity, status, created_at;
             """,
-            identity, caller_identity,
+            identity, caller_identity, status,
         )
     return dict(row)
 
@@ -386,18 +390,41 @@ def register_tools(mcp: FastMCP, state: Any) -> None:
         return dict(row)
 
     @mcp.tool()
-    async def register_supervisor(identity: str, project: str) -> dict[str, Any]:
-        """Spawn a Supervisor registration under the calling Director.
+    async def register_supervisor(
+        identity: str,
+        project: str,
+        status: str = "provisioning",
+    ) -> dict[str, Any]:
+        """Reserve a Supervisor slot. Directors call this before spawning the subprocess.
 
-        UPSERTs on identity — re-registering the same identity (after
-        unregister left it idle) flips it back to active. Fails if a
-        *different* active Supervisor already exists for this project
-        (enforced by `uq_active_supervisor_per_project`). Fails if caller
-        isn't a Director, or identity doesn't look like a supervisor identity.
+        Default status is 'provisioning' — the slot is held atomically while the
+        subprocess boots. The supervisor's own SessionStart hook flips it to 'active'
+        via register_supervisor_self. Pass status='active' for admin/recovery paths.
+
+        UPSERTs on identity — re-registering the same identity (after unregister
+        left it idle) flips it back to the given status. Fails if a *different*
+        active/provisioning Supervisor already exists for this project.
         """
         caller = require_caller(role="director")
         return await _register_supervisor_impl(
-            state.pool, caller.identity, identity, project,
+            state.pool, caller.identity, identity, project, status=status,
+        )
+
+    @mcp.tool()
+    async def register_supervisor_self(project: str) -> dict[str, Any]:
+        """Called from the supervisor's SessionStart hook to flip its row active.
+
+        The caller's identity (from the bearer token) must match an existing
+        provisioning or idle row for this project. If the parent skipped
+        pre-registration (admin recovery), inserts a new active row directly.
+        Refuses if the token has no parent_identity.
+        """
+        caller = require_caller(role="supervisor")
+        if not caller.parent_identity:
+            raise PermissionError("ephemeral token has no parent — refusing")
+        return await _register_supervisor_impl(
+            state.pool, caller.parent_identity, caller.identity, project,
+            status="active",
         )
 
     @mcp.tool()
@@ -406,24 +433,65 @@ def register_tools(mcp: FastMCP, state: Any) -> None:
         project: str,
         issue_ref: str,
         chunk_id: str = "0",
+        status: str = "provisioning",
     ) -> dict[str, Any]:
-        """Spawn a Worker under the calling Supervisor.
+        """Reserve a Worker slot under the calling Supervisor.
+
+        Default status is 'provisioning'. The worker's SessionStart hook flips
+        it to 'active' via register_worker_self. Pass status='active' for
+        admin/recovery paths.
 
         UPSERTs on identity. Fails if a *different* active Worker owns the
-        same (issue_ref, chunk_id). Caller's project must match the
-        requested project.
+        same (issue_ref, chunk_id). Caller's project must match the requested project.
         """
         caller = require_caller(role="supervisor")
         return await _register_worker_impl(
             state.pool, caller.identity, identity, project, issue_ref, chunk_id,
+            status=status,
+        )
+
+    @mcp.tool()
+    async def register_worker_self(
+        project: str,
+        issue_ref: str,
+        chunk_id: str = "0",
+    ) -> dict[str, Any]:
+        """Called from the worker's SessionStart hook to flip its row active.
+
+        The caller's identity (from the bearer token) must match an existing
+        provisioning or idle row. If the parent skipped pre-registration
+        (admin recovery), inserts a new active row directly.
+        """
+        caller = require_caller(role="worker")
+        if not caller.parent_identity:
+            raise PermissionError("ephemeral token has no parent — refusing")
+        return await _register_worker_impl(
+            state.pool, caller.parent_identity,
+            caller.identity, project, issue_ref, chunk_id,
+            status="active",
         )
 
     @mcp.tool()
     async def register_researcher(identity: str) -> dict[str, Any]:
-        """Spawn a Researcher under the calling Director. Ephemeral role."""
+        """Reserve a Researcher slot under the calling Director.
+
+        Default status is 'provisioning'. The researcher's SessionStart hook
+        flips it to 'active' via register_researcher_self.
+        """
         caller = require_caller(role="director")
         return await _register_researcher_impl(
-            state.pool, caller.identity, identity,
+            state.pool, caller.identity, identity, status="provisioning",
+        )
+
+    @mcp.tool()
+    async def register_researcher_self() -> dict[str, Any]:
+        """Called from the researcher's SessionStart hook to flip its row active."""
+        caller = require_caller(role="researcher")
+        if not caller.parent_identity:
+            raise PermissionError("ephemeral token has no parent — refusing")
+        return await _register_researcher_impl(
+            state.pool, caller.parent_identity, caller.identity,
+            status="active",
         )
 
     @mcp.tool()
@@ -444,9 +512,10 @@ def register_tools(mcp: FastMCP, state: Any) -> None:
     async def heartbeat() -> dict[str, Any]:
         """Mark the calling agent as alive. Call every ~30s.
 
-        If the agent was 'silent' or 'silent_parent', it flips back to
-        'active'. If no agents row exists, raises — the caller should
-        register first.
+        Pure telemetry — bumps heartbeat_at and returns current usage stats.
+        Liveness is now tracked via process-exit signals (Stop hook, EXIT trap,
+        pane-exited hook), not heartbeat age. If no agents row exists, raises
+        — the caller should register first.
         """
         caller = require_caller()
         async with state.pool.acquire() as conn:
@@ -454,11 +523,7 @@ def register_tools(mcp: FastMCP, state: Any) -> None:
                 """
                 UPDATE agents
                    SET heartbeat_at = datetime_now(),
-                       updated_at   = datetime_now(),
-                       status = CASE
-                                  WHEN status IN ('silent','silent_parent') THEN 'active'
-                                  ELSE status
-                                END
+                       updated_at   = datetime_now()
                  WHERE identity = $1
                 RETURNING identity, role, status, heartbeat_at, tokens_in_total,
                           tokens_out_total, turns_total, last_usage_at;
@@ -515,7 +580,8 @@ def register_tools(mcp: FastMCP, state: Any) -> None:
     ) -> dict[str, Any]:
         """Return the agent tree rooted at `root_identity` (default: all Directors).
 
-        Set `active_only=False` to include idle/terminal agents too.
+        active_only=True (default) includes active, blocked, and provisioning agents.
+        Set active_only=False to include idle/terminal agents too.
         """
         _ = require_caller()
         return await _tree_impl(
@@ -560,7 +626,7 @@ def register_tools(mcp: FastMCP, state: Any) -> None:
         return dict(row)
 
 
-# ─────────────────────────── background task ───────────────────────────
+# ─────────────────────────── background tasks ───────────────────────────
 
 
 async def heartbeat_monitor(
@@ -568,37 +634,14 @@ async def heartbeat_monitor(
     interval_sec: int = 30,
     timeout_sec: int = 90,
 ) -> None:
-    """Periodic task: mark agents whose heartbeat is stale as 'silent'.
+    """No-op. Heartbeat-based silence detection has been removed.
 
-    Runs as an asyncio task launched from server.py's lifespan. Failures
-    inside one pass are logged; the loop continues.
+    Liveness is now tracked via process-exit signals: the agent's Stop hook,
+    the inner-shell EXIT trap in spawn-common.sh, and the tmux pane-exited
+    hook in pane-exited-cleanup.sh. This function is retained so server.py
+    can still import and cancel it without modification, but it does nothing.
     """
-    log.info(
-        "heartbeat_monitor starting (interval=%ds timeout=%ds)",
-        interval_sec, timeout_sec,
-    )
-    while True:
-        try:
-            await asyncio.sleep(interval_sec)
-            async with state.pool.acquire() as conn:
-                result = await conn.execute(
-                    f"""
-                    UPDATE agents
-                       SET status = 'silent', updated_at = datetime_now()
-                     WHERE status = 'active'
-                       AND heartbeat_at IS NOT NULL
-                       AND heartbeat_at::timestamptz
-                           < now() - INTERVAL '{timeout_sec} seconds'
-                    """,
-                )
-                # result looks like "UPDATE 0" / "UPDATE 2"
-                if not result.endswith(" 0"):
-                    log.info("heartbeat_monitor: %s", result)
-        except asyncio.CancelledError:
-            log.info("heartbeat_monitor cancelled")
-            raise
-        except Exception:
-            log.exception("heartbeat_monitor loop error (continuing)")
+    log.info("heartbeat_monitor: disabled (liveness now via process-exit signals)")
 
 
 async def gc_agents(

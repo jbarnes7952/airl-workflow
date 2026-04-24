@@ -54,4 +54,11 @@ trap cleanup EXIT INT TERM
 # Capture the Director's pane ID before we split so new Supervisor panes
 # always target the Director's pane (not the most-recently-active pane).
 export ATC_DIRECTOR_PANE="${TMUX_PANE:-}"
+
+# Export agent identity vars so the inner shell bakes them into its
+# EXIT trap and SessionStart hook can flip the row provisioning → active.
+export AIRL_AGENT_ROLE="supervisor"
+export AIRL_AGENT_IDENTITY="$SUP_IDENTITY"
+export AIRL_AGENT_PROJECT="$PROJECT"
+
 atc_exec_claude "sup:${PROJECT}:${ISSUE_REF##*-}" "$MCP_CFG" "$PROMPT_FILE"

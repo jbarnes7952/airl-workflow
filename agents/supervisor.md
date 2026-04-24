@@ -22,15 +22,22 @@ CronCreate(cron="* * * * *", recurring=true,
            prompt="Call mcp__atc__heartbeat silently and do nothing else.")
 ```
 
-"skip startup" in your prompt means skip the *Director* startup hook only — it does NOT exempt you from this step. The dashboard marks supervisors **silent** after 90 seconds without a heartbeat. A silent supervisor will be treated as dead and its issues re-dispatched.
+"skip startup" in your prompt means skip the *Director* startup hook only — it does NOT exempt you from this step. Heartbeats keep the dashboard accurate and prevent the Director from treating you as stale.
 
-## Shutdown Protocol (MANDATORY — do this before your final response)
+## Shutdown Protocol
 
 Before exiting in any session:
 
 1. If work was completed but not yet submitted, call `mcp__atc__submit` first.
-2. Call `mcp__atc__unregister_supervisor(identity="<your-identity>")` to mark yourself idle.
-3. Never exit silently — the Director treats a silent exit as a crash.
+2. The Stop hook (`agent-self-unregister.sh`) calls `unregister_supervisor` automatically when your session ends cleanly. You do NOT need to call it manually unless you are doing an explicit controlled shutdown mid-session.
+3. If the hook doesn't fire (e.g. session killed), the tmux `pane-exited` hook handles cleanup via the Director's token.
+
+## Registration lifecycle
+
+Your DB row progresses through:
+- `provisioning` — Director reserved your slot before spawning you
+- `active` — your SessionStart hook confirmed you are alive
+- `idle` — you have exited (Stop hook or crash detection)
 
 ## Responsibilities
 
@@ -194,8 +201,8 @@ Pass the diff content (or the path `/tmp/critic-diff.txt`) to the Critic, not a 
 Before your session ends, in order:
 
 1. Confirm all issues you worked are submitted (`mcp__atc__submit`) or closed
-2. Call `mcp__atc__unregister_supervisor(identity="supervisor:airl-workflow:jbarnes:01")`
-   (replace with your actual identity)
+2. The Stop hook handles `unregister_supervisor` automatically. No manual call needed
+   unless you are doing an explicit mid-session controlled shutdown.
 3. Do NOT reference v1 artifacts: no `workflow.db`, no `scripts/worktree-audit.sh`,
    no `scripts/unregister-supervisor.sh` — those are retired. Use MCP tools only.
 

@@ -46,4 +46,12 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
+# Export agent identity vars so the inner shell bakes them into its
+# EXIT trap and SessionStart hook can flip the row provisioning → active.
+export AIRL_AGENT_ROLE="worker"
+export AIRL_AGENT_IDENTITY="$WK_IDENTITY"
+export AIRL_AGENT_PROJECT="$PROJECT"
+export AIRL_AGENT_ISSUE_REF="$ISSUE_REF"
+export AIRL_AGENT_CHUNK_ID="${CHUNK_ID:-0}"
+
 atc_exec_claude "wk:${PROJECT}:${ISSUE_REF##*-}" "$MCP_CFG" "$PROMPT_FILE"

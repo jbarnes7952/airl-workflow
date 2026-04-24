@@ -22,15 +22,16 @@ The Director spawns a Researcher when the requirement is cross-repo, ambiguous, 
 
 ```
 Director spawns Researcher
-  → Director: mcp__atc__register_researcher (see agents/director-v2.md)
+  → Director: mcp__atc__register_researcher (status='provisioning')
+  → spawn-supervisor.sh boots Claude; SessionStart hook flips row to active
   → Director sends requirement via SendMessage
     → Researcher: reads requirement
     → Researcher: analyses ecosystem (read-only)
     → Researcher: writes artifact via research.sh
     → Researcher: SendMessage to Director (artifact path + summary)
   → Director: reads artifact, acts on outcome
-  → Director: mcp__atc__unregister_researcher
   → Director: SendMessage shutdown to Researcher
+  → Researcher session ends; Stop hook calls unregister_researcher automatically
 ```
 
 ## Read Access

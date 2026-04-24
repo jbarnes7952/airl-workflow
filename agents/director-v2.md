@@ -89,7 +89,7 @@ Each turn, poll ALL of these — not just the queue:
    supervisor slots are free.
 
 3. `mcp__atc__query_queue(status="assigned")` — scan for stale assigned rows
-   (assigned_to a supervisor whose heartbeat is > 30 min old per `query_tree`, or supervisor status `idle`/`silent`).
+   (assigned_to a supervisor whose row is missing or `status='idle'` in `query_tree`).
    Stale assigned rows: call `mcp__atc__close_queue_row(final_status="cancelled",
    reason="stale assignment")` then re-dispatch.
 
@@ -111,14 +111,18 @@ like `mcp__atc__claim_issue` (role=`supervisor`) will reject the call.
 The correct flow is a three-step handshake that gives the Supervisor
 its own bearer token with role=`supervisor`:
 
-1. **Register the Supervisor row** (so the unique `(project, active)`
-   slot is held):
+1. **Reserve the Supervisor slot** (status `provisioning` — prevents a second
+   Director from taking the same project while the subprocess boots):
    ```
    mcp__atc__register_supervisor(
      identity="supervisor:<project>:<user>:01",
      project="<project>",
+     status="provisioning",
    )
    ```
+   The slot is held atomically. The supervisor's own SessionStart hook
+   flips it to `active` when Claude boots. If the spawn fails, the EXIT
+   trap in `spawn-common.sh` calls `unregister_supervisor` to release the slot.
 
 2. **Mint a child token** scoped to that identity:
    ```
@@ -161,13 +165,40 @@ its own bearer token with role=`supervisor`:
    — the Director will be notified when each Supervisor exits without
    blocking other work.
 
-**MANDATORY — Supervisor must do this BEFORE their final response:**
-Call `mcp__atc__unregister_supervisor(identity=...)` to mark itself idle.
-Do NOT exit without calling unregister — the Director monitors for silent exits and treats them as crashes.
-
 Worker launches follow the same pattern — Supervisor mints a
 `target_role="worker"` token and calls `scripts/spawn-worker.sh`. See
 that script for the exact arg list.
+
+## Registration lifecycle
+
+The DB row status transitions are:
+
+```
+(none) ──register_supervisor(provisioning)──▶ provisioning
+           │                                        │
+           │  spawn failed / EXIT trap              │  SessionStart hook
+           └──unregister_supervisor──▶ idle         ▼
+                                              active
+                                                │
+                                       Stop hook / EXIT trap / pane-exited hook
+                                                │
+                                                ▼
+                                              idle
+```
+
+- `provisioning` — parent has reserved the slot; Claude subprocess not yet running
+- `active` — supervisor's SessionStart hook confirmed the process is alive
+- `idle` — supervisor exited (gracefully via Stop hook, or via crash detection)
+
+**A supervisor is dead if its row is missing or `status='idle'`.**
+Process-level hooks guarantee correct transitions:
+1. Supervisor's Stop hook calls `unregister_supervisor` on clean exit.
+2. The inner-shell EXIT trap in `spawn-common.sh` catches crashes before SessionStart fires.
+3. The global `pane-exited` tmux hook (installed at Director session start) catches SIGKILL — it reads the agent identity from `/tmp/atc-pane-identity-<session>-<pane_id>` and calls `unregister_supervisor` via the Director's token.
+
+If you observe a stuck `active` row with no corresponding tmux pane, call
+`mcp__atc__unregister_supervisor(identity=...)` explicitly and investigate
+the missed hook (check `/var/log/atc/agents/` for the pane's log).
 
 ## What still applies from `agents/director.md`
 

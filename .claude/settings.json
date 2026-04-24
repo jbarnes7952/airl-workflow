@@ -1,11 +1,27 @@
 {
   "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash $CLAUDE_PROJECT_DIR/scripts/hooks/agent-self-register.sh 2>/dev/null || true",
+            "statusMessage": "Registering agent with ATC..."
+          }
+        ]
+      }
+    ],
     "Stop": [
       {
         "hooks": [
           {
             "type": "command",
             "command": "bash $CLAUDE_PROJECT_DIR/scripts/hooks/post-agent-report-usage.sh"
+          },
+          {
+            "type": "command",
+            "command": "bash $CLAUDE_PROJECT_DIR/scripts/hooks/agent-self-unregister.sh 2>/dev/null || true",
+            "statusMessage": "Unregistering agent from ATC..."
           }
         ]
       }
