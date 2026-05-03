@@ -3,7 +3,7 @@
 ## Prerequisites
 
 - **Claude Code CLI** (`claude`) installed and authenticated
-- **ATC** running on your NAS (see [Infrastructure](infrastructure.md))
+- **ATC** running on your NAS (see [Architecture](architecture.md))
 - **Gitea** accessible at the configured host (see `config/config.yaml`)
 - **psql** (PostgreSQL client) for operator recovery scripts
 - **tmux** (recommended — Supervisors open in split panes when running inside a tmux session)
