@@ -181,6 +181,7 @@ def register_tools(mcp: FastMCP, state: Any) -> None:
             "worktrees_updated": [dict(r) for r in worktree_rows],
         }
 
+
     # ──────────────────── escalation inbox ────────────────────
 
     @mcp.tool()

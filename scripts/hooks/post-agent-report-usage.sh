@@ -11,6 +11,10 @@
 
 set -euo pipefail
 
+_hook_dir="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck disable=SC1091
+source "$_hook_dir/../lib/load-config.sh"
+
 ATC_MCP_URL="${ATC_MCP_URL:-http://192.168.0.135:8765/sse}"
 
 # Derive the POST /agent_usage URL from ATC_MCP_URL (same pattern the
@@ -23,7 +27,7 @@ usage_url="${base}/agent_usage"
 # minted (ATC_CHILD_TOKEN), else ATC_ROLE-targeted lookup, else first
 # matching role env-var/file.
 #
-# ATC_ROLE lets overseer/approver/merger sessions identify themselves so
+# ATC_ROLE lets non-director sessions identify themselves so
 # the director token file isn't used by mistake. Set ATC_ROLE=overseer
 # (etc.) in your shell before starting Claude for non-director sessions.
 token="${ATC_CHILD_TOKEN-}"
@@ -42,7 +46,7 @@ if [ -z "$token" ]; then
 fi
 if [ -z "$token" ]; then
     _tokens_dir="${AIRL_TOKENS_DIR:-$HOME/.config/airl/tokens}"
-    for role in director overseer approver merger; do
+    for role in director overseer supervisor worker critic researcher test-enforcer; do
         var="ATC_$(printf '%s' "$role" | tr '[:lower:]' '[:upper:]')_TOKEN"
         val="${!var-}"
         if [ -n "$val" ]; then token="$val"; break; fi

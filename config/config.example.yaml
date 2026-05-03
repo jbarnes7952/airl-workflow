@@ -1,0 +1,69 @@
+# airl-workflow central configuration
+#
+# Copy this file to config/config.yaml and adjust for your environment.
+# config/config.yaml is gitignored — never commit it.
+#
+# Shell scripts source scripts/lib/load-config.sh which parses this file
+# and exports the values as env vars. All env vars can still be overridden
+# at the shell level — config.yaml provides the defaults.
+
+# ATC service (Postgres-backed MCP daemon)
+atc:
+  host: 192.168.0.135
+  port: 8765
+  mcp_url: http://192.168.0.135:8765/sse
+  postgres:
+    host: 192.168.0.135
+    port: 5433
+    user: atc
+    database: atc
+
+# Gitea forge
+gitea:
+  host: 192.168.0.135
+  port: 8418
+  url: http://192.168.0.135:8418
+  org: MinimumBuilds
+
+# Agent runtime
+agents:
+  max_supervisors: 5
+  spawn_model: claude-sonnet-4-6
+  models:
+    worker: sonnet
+    test_enforcer: sonnet
+    critic: opus
+    approver: haiku
+    merger: haiku
+
+# Timeouts and thresholds
+timeouts:
+  dashboard_silent_seconds: 90
+  supervisor_stale_minutes: 30
+  child_token_ttl_seconds: 14400
+  db_connect_seconds: 5
+
+# Local filesystem paths (~ resolved at runtime)
+paths:
+  repos: ~/repos
+  tokens_dir: ~/.config/airl/tokens
+  atc_client_env: ~/.atc-client.env
+  ecosystem: ~/repos/AIRL/ECOSYSTEM.md
+  g3_binary: ~/repos/AIRL/g3
+  airl_stdlib: ~/repos/AIRL/stdlib
+  workflow_root: /mnt/b6d8b397-9fc1-42ac-a0da-8664a73d4ee9/airl-workflow
+
+# NAS host (used for dashboard URL: http://${NAS_HOST}:7654)
+nas:
+  host: 192.168.0.135
+
+# Issue queue priorities (lower number = higher priority)
+priorities:
+  default: 50
+
+# Projects excluded from workflow dispatch.
+# These repos will not be dispatched to, supervised, or worked on.
+# ECOSYSTEM.md is still read as a reference for project enumeration.
+excluded_projects:
+  - AIRL
+  - airl-workflow

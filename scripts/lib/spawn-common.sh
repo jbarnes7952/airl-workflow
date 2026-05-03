@@ -8,6 +8,10 @@ _ATC_SPAWN_COMMON_LOADED=1
 
 set -euo pipefail
 
+# Load central config (no-op if config/config.yaml absent or already loaded).
+# shellcheck disable=SC1091
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/load-config.sh"
+
 : "${ATC_MCP_URL:=http://192.168.0.135:8765/sse}"
 
 atc_die() {

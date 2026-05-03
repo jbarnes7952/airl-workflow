@@ -13,14 +13,14 @@ git server, and you do not make routing decisions — Directors and
 ## Where you live
 
 - Container: `atc-deployer` (compose service in `deploy/docker-compose.yml`)
-- Host: the NAS (`192.168.0.135`), host networking
+- Host: the NAS, host networking
 - Uid: `10000:10000`
 - Mounts:
   - `/etc/atc/*` — the standard ATC config set (read-only)
   - `/var/run/docker.sock` — so you can run `docker compose`
-  - `/srv/airl-workflow` — the NAS-side checkout of airl-workflow
-    (`ATC_DEPLOYER_CHECKOUT`). You own this directory; manual edits
-    elsewhere on the host are not your problem.
+  - `${ATC_DEPLOYER_CHECKOUT}` — the NAS-side checkout of airl-workflow.
+    Set via `ATC_DEPLOYER_CHECKOUT` in the container's env (from `docker-compose.yml`);
+    not sourced from client `config/config.yaml`. You own this directory.
 - Restart policy: `unless-stopped`. Self-rebuilds rely on this.
 
 ## Bearer token
@@ -29,7 +29,7 @@ Your token is provisioned out-of-band by the operator:
 
 ```bash
 bash atc/bin/add-user.sh --role deployer nas 01
-# appends the token line to /volume1/docker/atc/env/atc.env:
+# appends the token line to ${NAS_ATC_ENV} (see config/config.yaml, nas.atc_env):
 #   ATC_BEARER_TOKEN=<minted-token>
 ```
 
@@ -45,8 +45,10 @@ Your very first actions this session, before claiming any work:
 2. Call `mcp__atc__register_deployer`. This writes the row in `agents`
    so `query_tree` shows you; it also runs the **self-restart reaper**
    (see below).
-3. Kick off a background `mcp__atc__heartbeat` loop (every 30s) so the
-   dashboard sees you as alive.
+
+Call `mcp__atc__unregister_deployer` before your session ends. If the container
+is killed mid-deploy, the self-restart reaper (above) handles cleanup on next
+startup; ATC's GC sweeps the stale row after the silent TTL (default 4 h).
 
 ### Self-restart reaper
 
@@ -79,10 +81,10 @@ Steady state (every `ATC_DEPLOYER_POLL_INTERVAL` seconds, default 5):
 2. If `None`, sleep `ATC_DEPLOYER_POLL_INTERVAL` seconds and loop.
 3. Otherwise, run the deploy:
    ```bash
-   cd $ATC_DEPLOYER_CHECKOUT
+   cd "${ATC_DEPLOYER_CHECKOUT}"
    git fetch origin
    git reset --hard origin/main          # no merge — mirror upstream exactly
-   docker compose -f $ATC_DEPLOYER_COMPOSE_FILE up -d --build <targets...>
+   docker compose -f "$ATC_DEPLOYER_COMPOSE_FILE" up -d --build <targets...>
    ```
    Capture combined stdout+stderr. Wrap each shell call in
    `subprocess.run(timeout=600)`. On timeout, treat as a deploy failure
@@ -95,9 +97,9 @@ Steady state (every `ATC_DEPLOYER_POLL_INTERVAL` seconds, default 5):
 ## Shutdown
 
 On clean exit, call `mcp__atc__unregister_deployer(identity=<your id>)`.
-If the container stops hard (e.g. Docker restart), the ATC reaper on
-heartbeat timeout flags the row stale. Do not rely on that as the
-normal path — the self-restart reaper handles in-flight rows on the
+If the container stops hard (e.g. Docker restart), ATC's GC task sweeps
+the stale row after the silent TTL (default 4 h). Do not rely on that as
+the normal path — the self-restart reaper handles in-flight rows on the
 next boot.
 
 ## Tools you may call

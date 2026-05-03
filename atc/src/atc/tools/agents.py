@@ -9,7 +9,8 @@ Tools:
   register_researcher(identity)
   register_researcher_self()          — called from researcher SessionStart hook
   register_test_enforcer(identity, worker_id, issue_ref)
-  unregister_{director,supervisor,worker,researcher,test_enforcer}(identity?)
+  register_critic(identity, issue_ref)
+  unregister_{director,supervisor,worker,researcher,test_enforcer,critic}(identity?)
   heartbeat()
   query_tree(root_identity?, active_only=True)
 
@@ -299,6 +300,35 @@ async def _register_test_enforcer_impl(
     return {**dict(row), "worker_id": worker_id}
 
 
+async def _register_critic_impl(
+    pool: asyncpg.Pool,
+    caller_identity: str,
+    identity: str,
+    issue_ref: str,
+) -> dict[str, Any]:
+    """Core critic registration. UPSERT on identity."""
+    if not identity.startswith("critic:"):
+        raise ValueError(f"identity must start with 'critic:', got {identity!r}")
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            """
+            INSERT INTO agents (identity, user_id, role, issue_ref, parent_identity,
+                                status, heartbeat_at, created_at, updated_at)
+            VALUES ($1, 'default', 'critic', $2, $3,
+                    'active', datetime_now(), datetime_now(), datetime_now())
+            ON CONFLICT (identity) DO UPDATE SET
+                issue_ref = EXCLUDED.issue_ref,
+                parent_identity = EXCLUDED.parent_identity,
+                status = 'active',
+                heartbeat_at = datetime_now(),
+                updated_at = datetime_now()
+            RETURNING identity, role, issue_ref, parent_identity, status, created_at;
+            """,
+            identity, issue_ref, caller_identity,
+        )
+    return dict(row)
+
+
 async def _unregister(
     conn: asyncpg.Connection,
     target_identity: str,
@@ -540,6 +570,17 @@ def register_tools(mcp: FastMCP, state: Any) -> None:
             state.pool, caller.identity, identity, worker_id, issue_ref,
         )
 
+    @mcp.tool()
+    async def register_critic(
+        identity: str,
+        issue_ref: str,
+    ) -> dict[str, Any]:
+        """Spawn a Critic under the calling Supervisor for a given issue."""
+        caller = require_caller(role="supervisor")
+        return await _register_critic_impl(
+            state.pool, caller.identity, identity, issue_ref,
+        )
+
     # ────────────────────────── heartbeat ──────────────────────────
 
     @mcp.tool()
@@ -601,6 +642,12 @@ def register_tools(mcp: FastMCP, state: Any) -> None:
 
     @mcp.tool()
     async def unregister_test_enforcer(identity: str) -> dict[str, Any]:
+        caller = require_caller()
+        async with state.pool.acquire() as conn:
+            return await _unregister(conn, identity, caller.identity)
+
+    @mcp.tool()
+    async def unregister_critic(identity: str) -> dict[str, Any]:
         caller = require_caller()
         async with state.pool.acquire() as conn:
             return await _unregister(conn, identity, caller.identity)
@@ -682,21 +729,26 @@ async def gc_agents(
     state: Any,
     interval_sec: int = 3600,
     ttl_sec: int = 86400,
+    silent_ttl_sec: int = 14400,
 ) -> None:
-    """Periodic GC: hard-delete idle agent rows older than ttl_sec.
+    """Periodic GC: hard-delete stale agent rows.
+
+    Two sweeps per pass:
+    - idle agents older than ttl_sec (explicitly unregistered, awaiting cleanup)
+    - silent agents older than silent_ttl_sec (crashed without unregistering)
 
     Also deletes associated ephemeral_tokens. Worktrees are left intact
     (they carry their own status). Audit-logs each deletion batch.
     """
     log.info(
-        "gc_agents starting (interval=%ds ttl=%ds)",
-        interval_sec, ttl_sec,
+        "gc_agents starting (interval=%ds ttl=%ds silent_ttl=%ds)",
+        interval_sec, ttl_sec, silent_ttl_sec,
     )
     while True:
         try:
             await asyncio.sleep(interval_sec)
             async with state.pool.acquire() as conn:
-                expired = await conn.fetch(
+                idle_expired = await conn.fetch(
                     f"""
                     SELECT identity FROM agents
                      WHERE status = 'idle'
@@ -704,6 +756,15 @@ async def gc_agents(
                            < now() - INTERVAL '{ttl_sec} seconds'
                     """,
                 )
+                silent_expired = await conn.fetch(
+                    f"""
+                    SELECT identity FROM agents
+                     WHERE status = 'silent'
+                       AND updated_at::timestamptz
+                           < now() - INTERVAL '{silent_ttl_sec} seconds'
+                    """,
+                )
+                expired = idle_expired + silent_expired
                 if expired:
                     identities = [r["identity"] for r in expired]
                     await conn.execute(
@@ -714,18 +775,23 @@ async def gc_agents(
                         "DELETE FROM agents WHERE identity = ANY($1)",
                         identities,
                     )
+                    idle_ids = [r["identity"] for r in idle_expired]
+                    silent_ids = [r["identity"] for r in silent_expired]
                     await conn.executemany(
                         "INSERT INTO audit_log "
                         "  (actor, action, target, detail, logged_at) "
                         "VALUES ('system:gc_agents', 'gc_delete', $1, $2, datetime_now())",
                         [
                             (ident, f"idle TTL={ttl_sec}s expired")
-                            for ident in identities
+                            for ident in idle_ids
+                        ] + [
+                            (ident, f"silent TTL={silent_ttl_sec}s expired")
+                            for ident in silent_ids
                         ],
                     )
                     log.info(
-                        "gc_agents: hard-deleted %d idle agent(s): %s",
-                        len(identities), identities,
+                        "gc_agents: hard-deleted %d agent(s) (%d idle, %d silent): %s",
+                        len(identities), len(idle_ids), len(silent_ids), identities,
                     )
         except asyncio.CancelledError:
             log.info("gc_agents cancelled")

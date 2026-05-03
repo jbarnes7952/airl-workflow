@@ -329,6 +329,7 @@ async def lifespan(app: Starlette) -> AsyncIterator[None]:
             state,
             interval_sec=int(os.environ.get("ATC_GC_INTERVAL", "3600")),
             ttl_sec=int(os.environ.get("ATC_GC_TTL", "86400")),
+            silent_ttl_sec=int(os.environ.get("ATC_GC_SILENT_TTL", "14400")),
         ),
         name="atc.gc_agents",
     )

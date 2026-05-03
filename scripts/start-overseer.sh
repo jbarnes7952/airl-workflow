@@ -10,8 +10,9 @@
 #
 # The overseer token is minted on the NAS via:
 #
-#   ssh jbarnes@192.168.0.135 bash /volume1/docker/atc/add-user.sh \
+#   ssh jbarnes@${NAS_HOST} bash ${NAS_ATC_TOKENS_FILE%/*}/../add-user.sh \
 #     --role overseer <username>
+# (NAS_HOST and path configured in config/config.yaml)
 #
 # Usage:
 #   bash scripts/start-overseer.sh

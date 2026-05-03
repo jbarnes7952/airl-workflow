@@ -35,6 +35,7 @@ log = logging.getLogger("atc.tools.tokens")
 
 # Who may mint for whom.
 _ALLOWED_MINT: dict[str, frozenset[str]] = {
+    "operator": frozenset({"director", "supervisor", "worker", "critic", "researcher", "test-enforcer"}),
     "director": frozenset({"supervisor", "researcher"}),
     "supervisor": frozenset({"worker", "critic", "test-enforcer"}),
 }

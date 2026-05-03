@@ -1,3 +1,6 @@
+# Operator-local workflow config (copy from config/config.example.yaml)
+config/config.yaml
+
 # SQLite database (generated from schema.sql)
 db/workflow.db
 db/workflow.db-journal

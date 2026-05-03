@@ -16,7 +16,6 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-DB="${SCRIPT_DIR}/../../db/workflow.db"
 TMUX="${TMUX_BIN:-/usr/bin/tmux}"
 
 # ── Mode: kill specific pane ──────────────────────────────────────────────────
@@ -43,12 +42,7 @@ if [[ -z "$AGENT_PANES" ]]; then
     exit 0
 fi
 
-# Get active agent count from DB (if DB exists)
 ACTIVE_COUNT=0
-if [[ -f "$DB" ]]; then
-    ACTIVE_COUNT=$(sqlite3 "$DB" "PRAGMA busy_timeout=5000; SELECT COUNT(*) FROM agents WHERE status='active' AND role != 'director';" 2>/dev/null || echo "0")
-fi
-
 KILLED=0
 for PANE in $AGENT_PANES; do
     # Never kill our own pane

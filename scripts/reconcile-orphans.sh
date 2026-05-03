@@ -6,26 +6,28 @@
 # Requires: psql (libpq client), python3 (stdlib only), ~/.atc-client.env or
 # PGPASSWORD env var.
 #
-# Connection config: standard libpq env vars (PGHOST/PGPORT/PGUSER/PGPASSWORD/
-# PGDATABASE) OR a dotfile at ~/.atc-client.env sourced before psql invocation.
-# Defaults: host=192.168.0.135 port=5433 user=atc dbname=atc.
+# Connection config: loaded from config/config.yaml via scripts/lib/load-config.sh,
+# then layered with ~/.atc-client.env, then standard libpq env vars
+# (PGHOST/PGPORT/PGUSER/PGPASSWORD/PGDATABASE). Hardcoded defaults are last resort.
 #
-# Gitea config: GITEA_URL (default http://192.168.0.135:8418) and GITEA_TOKEN
+# Gitea config: GITEA_URL (from config/config.yaml or env) and GITEA_TOKEN
 # read from ~/.netrc machine entry for the host, or GITEA_TOKEN env var.
 set -euo pipefail
 
-GITEA_URL="${GITEA_URL:-http://192.168.0.135:8418}"
-
-# --- Load DB connection config ---
-if [[ -f "$HOME/.atc-client.env" ]]; then
-    # shellcheck disable=SC1091
-    set -a; source "$HOME/.atc-client.env"; set +a
+# Load central config, then layer in the local ~/.atc-client.env if present.
+_script_dir="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck disable=SC1091
+source "$_script_dir/lib/load-config.sh"
+if [[ -f "${ATC_CLIENT_ENV:-$HOME/.atc-client.env}" ]]; then
+    set -a; source "${ATC_CLIENT_ENV:-$HOME/.atc-client.env}"; set +a
 fi
+
+: "${GITEA_URL:=http://192.168.0.135:8418}"
 : "${PGHOST:=192.168.0.135}"
 : "${PGPORT:=5433}"
 : "${PGUSER:=atc}"
 : "${PGDATABASE:=atc}"
-export PGHOST PGPORT PGUSER PGDATABASE PGCONNECT_TIMEOUT=5
+export PGHOST PGPORT PGUSER PGDATABASE PGCONNECT_TIMEOUT="${PGCONNECT_TIMEOUT:-5}"
 [[ -n "${PGPASSWORD:-}" ]] && export PGPASSWORD
 
 if ! command -v psql >/dev/null 2>&1; then
@@ -96,8 +98,7 @@ rows_json, gitea_url, gitea_token, \
 SAFE_REF = re.compile(r'^[a-zA-Z0-9][a-zA-Z0-9_-]*$')
 
 REPO_MAP = {
-    "airl-workflow":  "MinimumBuilds/airl-workflow",
-    "AIRL":           "MinimumBuilds/AIRL",
+    # airl-workflow and AIRL are excluded from workflow dispatch
     "AirVault":       "MinimumBuilds/AirVault",
     "airl_kafka_cli": "MinimumBuilds/airl_kafka_cli",
     "AirGate":        "MinimumBuilds/AirGate",

@@ -34,7 +34,7 @@ cat <<EOF
   host/arch:    $AIRL_HOST / $AIRL_ARCH
   DIRECTOR_TAG: $DIRECTOR_TAG
   backend:      atc (SSE → http://192.168.0.135:8765/sse)
-  prompt:       agents/director-v2.md (+ agents/director.md for semantics)
+  prompt:       agents/director-v2.md (system prompt) + agents/supervisor.md, worker.md, critic.md
 
 EOF
 

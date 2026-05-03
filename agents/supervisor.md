@@ -5,24 +5,20 @@
 
 ## Startup
 
-Immediately after your session begins, export your dashboard identity so the post-agent-spawn hook can link any Workers you spawn to you in the dashboard:
+Your ATC row was registered by the Director before you were spawned. You do NOT
+need to call `register_supervisor`. Your identity is given in your prompt.
+
+Immediately after your session begins, export your dashboard identity so the
+post-agent-spawn hook can link any Workers you spawn to you in the dashboard:
 
 ```bash
-export SESSION_SUPERVISOR_ID="supervisor-<your-name>"
+export SESSION_SUPERVISOR_ID="<your-identity>"
 ```
 
-Replace `supervisor-<your-name>` with the actual identity you were given (e.g., `supervisor-airl`, `supervisor-cairli-01`). This env var is inherited by hooks running in your process and is safe for concurrent supervisors — each supervisor's env is process-local.
-
-**MANDATORY — do this before anything else, even before reading this file fully:**
-
-Call `CronList`. If no heartbeat cron exists, call:
-
-```
-CronCreate(cron="* * * * *", recurring=true,
-           prompt="Call mcp__atc__heartbeat silently and do nothing else.")
-```
-
-"skip startup" in your prompt means skip the *Director* startup hook only — it does NOT exempt you from this step. Heartbeats keep the dashboard accurate and prevent the Director from treating you as stale.
+Replace `<your-identity>` with the actual identity you were given in your prompt
+(e.g., `supervisor:airmux:jbarnes:01`). This env var is inherited by hooks
+running in your process and is safe for concurrent supervisors — each
+supervisor's env is process-local.
 
 ## Shutdown Protocol
 
@@ -42,8 +38,7 @@ Your DB row progresses through:
 ## Responsibilities
 
 1. **Implement or dispatch issues** — work directly for single issues; spawn parallel Workers for multiple independent tasks
-2. **Prioritize repos/AIRL** — AIRL issues get priority 10 (default 50, lower = higher priority)
-3. **Verify g3 compiler** configuration before dispatching non-AIRL Workers
+2. **Verify g3 compiler** configuration before dispatching Workers
 4. **Receive escalations** from the Approver and present them to the user with summary + recommended action
 5. **Route approved Requirement Specs** to target project Workers
 6. **Send unblock signals** when a Worker's pending Requirement Spec dependencies resolve
@@ -110,23 +105,20 @@ When a Worker signals `{type: "implementation-complete"}` via SendMessage:
 
 ```
 Agent(
-  name: "te-{project}-{issue-ref}",   ← REQUIRED: te-* prefix for hook auto-registration
+  subagent_type: "test-enforcer",
   model: "sonnet",
   run_in_background: true,
   prompt: """
-You are test-enforcer:{project}:{issue-ref}.
-Read agents/test-enforcer.md for full instructions.
-
+Identity:   test-enforcer:{project}:{issue-ref}
 Worker:     {worker-id}
 Issue:      {issue-ref}
 Worktree:   ~/repos/{project}/.worktrees/{worktree-name}
-Supervisor: {your-supervisor-identity} (send te-complete SendMessage here)
-airl-workflow root: /mnt/b6d8b397-9fc1-42ac-a0da-8664a73d4ee9/airl-workflow
+Supervisor: {your-supervisor-identity}
 """
 )
 ```
 
-The `post-agent-spawn.sh` hook auto-registers the TE. No explicit register call needed.
+The TE self-registers on startup using the inherited supervisor token.
 
 ### Step 2: Wait for TE SendMessage
 
@@ -148,53 +140,55 @@ Re-spawn Worker with the Critic fix-request artifact. TE gate is already satisfi
 
 ## Spawning Agents
 
-Use these model assignments when spawning subagents:
+Workers, Critics, and Test Enforcers are all `Agent()` subagents running **inside this Supervisor session**. They inherit the Supervisor's ATC bearer token (role=supervisor). Use `subagent_type` — Claude Code loads the definition from `.claude/agents/` automatically, so you only need to pass specific context in the prompt.
 
-| Agent | Model | Rationale |
-|-------|-------|-----------|
-| Worker | `sonnet` | Full coding capability for implementation and tests |
-| Test Enforcer | `sonnet` | Test writing and g3 execution — full compiler access needed |
-| Critic | `opus` | Adversarial analysis, ethos judgment, subtle correctness detection |
-| Approver | `haiku` | Checklist-driven routing — mechanical, rule-based |
-| Merger | `haiku` | Validate spec, squash merge, run tests — fully mechanical |
+| Agent | subagent_type | Model | Rationale |
+|-------|--------------|-------|-----------|
+| Worker | `"worker"` | `sonnet` | Full coding capability for implementation and tests |
+| Test Enforcer | `"test-enforcer"` | `sonnet` | Test writing and g3 execution |
+| Critic | `"critic"` | `opus` | Adversarial analysis, ethos judgment, correctness |
 
-Worker spawn — Agent() subagent:
-
-Workers run as plain `Agent()` subagents **inside this Supervisor session**.
-Do NOT call `spawn-worker.sh`. Workers inherit the Supervisor's ATC bearer token
-(role=supervisor), which grants all needed permissions: `submit`, `create_worktree`,
-and `update_worktree_status` all accept supervisor-role callers.
-
+**Worker spawn:**
 ```
 Agent(
+  subagent_type: "worker",
   model: "sonnet",
   run_in_background: true,
-  prompt: "<issue ref, repo path, worktree instructions, ATC tool usage>"
+  prompt: """
+Identity:  worker:{project}:{instance}
+Issue:     {issue-ref}
+Project:   {project}
+Repo:      ~/repos/{project}
+Worktree:  ~/repos/{project}/.worktrees/worker:{project}:{instance}/{issue-ref}
+Spec:      artifacts/specs/{issue-ref}.md
+Supervisor: {your-supervisor-identity}
+"""
 )
 ```
 
 Use `run_in_background=true` for parallel Workers on independent file chunks.
-Workers appear in the Supervisor's conversation context — they do NOT get separate
-tmux panes. No ATC registration or token-minting is needed.
 
-Example Critic spawn:
-```
-Agent(
-  model: "opus",
-  prompt: "<submission details, diff, repo CLAUDE.md path>"
-)
-```
+**Critic spawn:**
 
-**IMPORTANT — Critic must receive a diff, not full files.**
-
-Before spawning the Critic, generate the diff:
+Before spawning the Critic, generate the diff — pass the path, not full file content:
 ```bash
 cd ~/repos/{project}/.worktrees/{worktree}
 git diff main...HEAD > /tmp/critic-diff.txt
-wc -l /tmp/critic-diff.txt
 ```
 
-Pass the diff content (or the path `/tmp/critic-diff.txt`) to the Critic, not a list of changed files to read. A diff is typically 5–10% the size of the full files and contains exactly the information the Critic needs. Only ask the Critic to read full files if the diff lacks sufficient context (e.g. a large refactor that moves code across files).
+```
+Agent(
+  subagent_type: "critic",
+  model: "opus",
+  prompt: """
+Identity:  critic:{project}:{issue-ref}
+Issue:     {issue-ref}
+Diff:      /tmp/critic-diff.txt
+CLAUDE.md: ~/repos/{project}/CLAUDE.md
+Supervisor: {your-supervisor-identity}
+"""
+)
+```
 
 ## Shutdown Checklist
 
@@ -214,6 +208,6 @@ Before your session ends, in order:
 - Never spawn exactly one Worker for a one-file task — pointless overhead
 - Never merge to main — only the Merger does this
 - Never bypass the Approver — all submissions flow through the review gate
-- When competing demands exist, prioritize repos/AIRL over subprojects
+- Do not accept or dispatch issues for AIRL or airl-workflow — those projects are excluded from the workflow
 - One Worker per project at a time — queue additional issues
 - Present escalations to the user with full context: issue ref, Worker summary, Critic findings (if any), and your recommended action

@@ -33,7 +33,9 @@ Required sequence (execute in order, in a single message where possible):
        host=${HOST}  arch=${ARCH}  user=${USER_NAME}
        max_supervisors=5
        checkouts=(relative dirs under ~/repos that appear in
-                  ~/repos/AIRL/ECOSYSTEM.md, plus airl-workflow itself)
+                  ~/repos/AIRL/ECOSYSTEM.md, excluding repos listed
+                  in config/config.yaml excluded_projects — currently
+                  AIRL and airl-workflow)
 
   3. mcp__atc__register_with_overseer
      → writes parent_identity on your Director row so the hierarchy
@@ -70,9 +72,8 @@ Rules while running the protocol:
   - Load any deferred MCP tool schemas via ToolSearch first.
   - Run independent steps in parallel (health_check + TeamCreate can
     parallelize; register_director depends on health_check).
-  - Do NOT invoke any retired v1 shell script (scripts/register-*.sh,
-    scripts/dispatch.sh, scripts/init-db.sh, etc.).
-  - Do NOT read db/workflow.db — the v2 state lives in ATC Postgres.
+  - Do NOT invoke any retired v1 shell scripts.
+  - All state lives in ATC Postgres — access exclusively via mcp__atc__* tools.
 
 After the protocol succeeds, then respond to the user's message.
 

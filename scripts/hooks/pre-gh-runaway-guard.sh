@@ -22,5 +22,5 @@ sleep 1
 surviving=$(pgrep -cu "$(id -u)" -f 'gh (issue|repo|api)' 2>/dev/null || echo 0)
 
 cat <<EOF
-{"hookSpecificOutput":{"hookEventName":"PreToolUse","decision":"block","reason":"[gh-runaway-guard] KILLED runaway processes: ${gh_count} gh + ${poll_count} gh-poll (limits: ${MAX_GH_PROCS}/${MAX_GH_POLL_PROCS}). ${surviving} gh processes surviving. Do NOT relaunch gh-poll-loop.sh — investigate why it spawned duplicates."}}
+{"hookSpecificOutput":{"hookEventName":"PreToolUse","decision":"block","reason":"[gh-runaway-guard] KILLED runaway processes: ${gh_count} gh + ${poll_count} gh-poll (limits: ${MAX_GH_PROCS}/${MAX_GH_POLL_PROCS}). ${surviving} gh processes surviving. Investigate why they spawned before retrying."}}
 EOF

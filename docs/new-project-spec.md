@@ -124,8 +124,8 @@ jobs:
 Before first push, update these files:
 
 1. **`~/repos/AIRL/ECOSYSTEM.md`** — add to project table and capability map
-2. **`~/repos/airl-workflow/agents/director.md`** — add to Project Registry table
-3. **`~/repos/airl-workflow/CLAUDE.md`** — add to Project Registry table
+2. **`~/repos/AIRL/ECOSYSTEM.md`** — already updated in step 1; this is the canonical registry
+3. **`~/repos/airl-workflow/CLAUDE.md`** — no project list here; ECOSYSTEM.md is authoritative
 
 ## Versioning Rules
 
@@ -165,6 +165,6 @@ Before submitting a new-project issue as complete:
 - [ ] `tests/` has at least one test file with `(defn main ...)`
 - [ ] `run-tests.sh` exists and passes
 - [ ] `.github/workflows/ci.yml` exists
-- [ ] Registered in ECOSYSTEM.md, director.md, airl-workflow CLAUDE.md
+- [ ] Registered in ECOSYSTEM.md (canonical registry)
 - [ ] GitHub repo created under `minimumbuilds`, pushed
 - [ ] No `~/repos/`, `/home/`, `/mnt/` paths in any committed file
