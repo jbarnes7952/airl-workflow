@@ -1,0 +1,23 @@
+# Per-project AIRL version manifest.
+# See: airl-workflow/docs/airl-mod-spec.md
+#
+# Replace placeholders, delete sections you don't need, then remove these
+# header comments. Lines starting with `#` and blank lines are ignored.
+
+# Minimum AIRL language version (required). Use major.minor only — the
+# language version is a capability floor, not an exact identity.
+airl 0.22
+
+# Optional: exact compiler version pin. Uncomment only if the project
+# depends on a specific compiler version (e.g. a recent bug fix).
+# toolchain airl0.22.0
+
+# Optional: direct AIRL-library dependencies. Each entry is
+# `<dep-repo-name> <expected-VERSION-file-contents>`. The validator
+# reads `$AIRL_REPOS_ROOT/<dep>/VERSION` and fails on mismatch.
+# Transitive deps are NOT tracked here.
+#
+# require (
+#     AIRL_castle 0.4.5
+#     AirSeal     0.3.1
+# )
